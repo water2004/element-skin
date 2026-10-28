@@ -20,7 +20,7 @@
           </div>
           <SkinViewer
             v-else-if="form.texture_type === 'skin'"
-            :key="previewUrl"
+            :key="previewRevision"
             :skin-url="previewUrl"
             :model="form.model"
             :width="320"
@@ -29,7 +29,7 @@
           />
           <CapeViewer
             v-else
-            :key="previewUrl"
+            :key="previewRevision"
             :cape-url="previewUrl"
             :width="320"
             :height="430"
@@ -47,6 +47,7 @@
             <el-upload
               ref="uploadRef"
               :auto-upload="false"
+              :disabled="uploading"
               :limit="1"
               accept=".png"
               :on-change="handleFileChange"
@@ -54,16 +55,28 @@
               :on-exceed="handleFileExceed"
               drag
               class="upload-wrapper"
+              :class="{ 'upload-wrapper--selected': hasFile }"
             >
               <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
               <div class="el-upload__text">将 PNG 文件拖到此处，或<em>点击上传</em></div>
-              <template #tip>
-                <div class="el-upload__tip">仅支持 PNG 格式的皮肤或披风文件</div>
+              <template v-if="!hasFile" #tip>
+                <div class="el-upload__tip">仅支持 PNG 格式的皮肤或披风文件，宽高最大 1024px</div>
               </template>
             </el-upload>
           </section>
 
-          <section class="border-b border-[var(--color-border)] py-3.5">
+          <div v-if="hasFile" class="el-upload__tip">请查看预览并选择正确的类型或模型</div>
+
+          <section class="py-3.5">
+            <div
+              class="mb-2.5 text-xs font-bold uppercase tracking-[0.5px] text-[var(--color-text-light)]"
+            >
+              纹理名称
+            </div>
+            <el-input v-model="form.note" placeholder="请输入纹理名称" />
+          </section>
+
+          <section v-if="hasFile" class="py-3.5">
             <div
               class="mb-2.5 text-xs font-bold uppercase tracking-[0.5px] text-[var(--color-text-light)]"
             >
@@ -75,31 +88,21 @@
             </UiSegmented>
           </section>
 
-          <section
-            class="border-b border-[var(--color-border)] py-3.5"
-            v-if="form.texture_type === 'skin'"
-          >
+          <section class="py-3.5" v-if="hasFile && form.texture_type === 'skin'">
             <div
               class="mb-2.5 text-xs font-bold uppercase tracking-[0.5px] text-[var(--color-text-light)]"
             >
               皮肤模型
             </div>
-            <UiSegmented v-model="form.model">
-              <el-radio-button value="default">普通 (4px 手臂)</el-radio-button>
-              <el-radio-button value="slim">纤细 (3px 手臂)</el-radio-button>
-            </UiSegmented>
+            <TextureModelSelect
+              :model="form.model"
+              :busy="uploading"
+              :disabled="uploading"
+              @change="form.model = $event"
+            />
           </section>
 
-          <section class="border-b border-[var(--color-border)] py-3.5">
-            <div
-              class="mb-2.5 text-xs font-bold uppercase tracking-[0.5px] text-[var(--color-text-light)]"
-            >
-              备注
-            </div>
-            <el-input v-model="form.note" placeholder="给这个纹理添加备注（可选）" />
-          </section>
-
-          <section class="border-b border-[var(--color-border)] py-3.5">
+          <section v-if="hasFile" class="py-3.5">
             <div
               class="mb-2.5 text-xs font-bold uppercase tracking-[0.5px] text-[var(--color-text-light)]"
             >
@@ -114,10 +117,11 @@
           </section>
 
           <section class="mt-auto flex gap-2 pt-3.5">
-            <el-button class="flex-1 rounded-lg" :disabled="uploading" @click="requestClose"
-              >取消</el-button
+            <UiButton class="flex-1 rounded-lg" :disabled="uploading" @click="requestClose"
+              >取消</UiButton
             >
             <UiButton
+              v-if="hasFile"
               hover-effect
               variant="primary"
               :icon="Upload"
@@ -136,7 +140,7 @@
 
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Upload, UploadFilled } from '@element-plus/icons-vue'
 import type { UploadFile, UploadInstance } from 'element-plus'
 
@@ -145,6 +149,7 @@ import SkinViewer from '@/components/SkinViewer.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import UiViewerLayout from '@/components/ui/UiViewerLayout.vue'
+import TextureModelSelect from '@/components/textures/TextureModelSelect.vue'
 import {
   isTextureUploadDirty,
   type TextureUploadForm,
@@ -167,18 +172,41 @@ const emit = defineEmits<{
 
 const uploadRef = ref<UploadInstance | null>(null)
 const previewFailed = ref(false)
+const previewRevision = ref(0)
+const hasFile = computed(() => form.value.file !== null)
 const hasChanges = computed(() => isTextureUploadDirty(form.value))
 
 function submit() {
-  if (!props.uploading) emit('submit')
+  if (hasFile.value && !props.uploading) emit('submit')
 }
 
 watch(
-  () => [props.previewUrl, form.value.texture_type],
+  () => [props.previewUrl, form.value.texture_type, form.value.model],
   () => {
+    previewRevision.value++
     previewFailed.value = false
   },
+  { flush: 'sync' },
 )
+
+watch(
+  open,
+  (visible) => {
+    if (!visible) uploadRef.value?.clearFiles()
+  },
+  { flush: 'sync' },
+)
+
+onBeforeUnmount(() => {
+  previewRevision.value++
+})
+
+const onPreviewError = computed(() => {
+  const version = previewRevision.value
+  return () => {
+    if (version === previewRevision.value && open.value) previewFailed.value = true
+  }
+})
 
 function handleFileChange(file: UploadFile) {
   if (props.uploading) return
@@ -191,18 +219,8 @@ function handleFileRemove() {
 }
 
 function handleFileExceed() {
-  emit('fileExceed')
+  if (!props.uploading) emit('fileExceed')
 }
-
-function onPreviewError() {
-  previewFailed.value = true
-}
-
-function clearFiles() {
-  uploadRef.value?.clearFiles()
-}
-
-defineExpose({ clearFiles })
 </script>
 
 <style scoped>
@@ -212,6 +230,10 @@ defineExpose({ clearFiles })
 
 .upload-wrapper {
   width: 100%;
+}
+
+.upload-wrapper--selected :deep(.el-upload) {
+  display: none;
 }
 
 .preview-fallback {

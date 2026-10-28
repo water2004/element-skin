@@ -8,5 +8,5 @@ export const uploadChanges: Array<{
   { field: 'texture_type', change: { texture_type: 'cape' } },
   { field: 'model', change: { model: 'slim' } },
   { field: 'note', change: { note: 'Texture note' } },
-  { field: 'is_public', change: { is_public: true } },
+  { field: 'is_public', change: { is_public: false } },
 ]

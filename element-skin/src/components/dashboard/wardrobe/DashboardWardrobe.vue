@@ -83,7 +83,6 @@
     />
 
     <TextureUploadDialog
-      ref="uploadDialogRef"
       v-model="showUploadDialog"
       v-model:form="uploadForm"
       :preview-url="previewUrl"
@@ -101,16 +100,11 @@ import PageContainer from '@/components/common/PageContainer.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { UploadFile } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import CursorPager from '@/components/common/CursorPager.vue'
 import TextureDetailDialog from '@/components/dashboard/wardrobe/TextureDetailDialog.vue'
 import TextureUploadDialog from '@/components/dashboard/wardrobe/TextureUploadDialog.vue'
-import {
-  createDefaultUploadForm,
-  disposeLocalTextureUrl,
-  replaceLocalTextureUrl,
-} from '@/components/dashboard/wardrobe/uploadForm'
+import { useTextureUpload } from '@/components/dashboard/wardrobe/useTextureUpload'
 import TextureCard from '@/components/textures/TextureCard.vue'
 import { textureAssetUrl as texturesUrl } from '@/components/textures/textureAssets'
 import { useViewerSession } from '@/composables/useViewerSession'
@@ -119,7 +113,6 @@ import { useCursorPagination } from '@/composables/useCursorPagination'
 import { getProfiles } from '@/api/profiles'
 import {
   getTextures,
-  uploadTexture,
   getTextureDetail,
   patchTexture,
   deleteTexture,
@@ -127,7 +120,6 @@ import {
 } from '@/api/textures'
 import type { Profile, Texture } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
-import { getErrorMessage } from '@/utils/error'
 
 const session = useSessionStore()
 const { fetchMe } = session
@@ -193,11 +185,20 @@ const viewer = useViewerSession(
   ),
 )
 
-const showUploadDialog = ref(false)
-const uploading = ref(false)
-const uploadForm = ref(createDefaultUploadForm())
-const uploadDialogRef = ref<InstanceType<typeof TextureUploadDialog> | null>(null)
-const previewUrl = ref<string | null>(null)
+const {
+  open: showUploadDialog,
+  uploading,
+  form: uploadForm,
+  previewUrl,
+  handleFileChange,
+  handleFileRemove,
+  handleFileExceed,
+  submit: doUpload,
+} = useTextureUpload({
+  actorKey: computed(() => (session.user ? `${session.generation}:${session.user.id}` : null)),
+  allowed: canUpload,
+  onUploaded: refreshFirstPage,
+})
 const applyForm = ref({ profile_id: '', texture_type: '', hash: '' })
 
 async function openDetailDialog(tex: Texture) {
@@ -350,67 +351,6 @@ async function refreshFirstPage() {
   await fetchTextures()
 }
 
-function handleFileChange(file: UploadFile) {
-  if (uploading.value) return
-  uploadForm.value.file = file.raw ?? null
-  previewUrl.value = replaceLocalTextureUrl(previewUrl.value, uploadForm.value.file)
-}
-
-function handleFileRemove() {
-  if (uploading.value) return
-  uploadForm.value.file = null
-  previewUrl.value = replaceLocalTextureUrl(previewUrl.value, null)
-}
-
-function handleFileExceed() {
-  ElMessage.warning('最多只能上传 1 个文件，请先移除已选文件')
-}
-
-function resetUploadState() {
-  uploadForm.value = createDefaultUploadForm()
-  disposeLocalTextureUrl(previewUrl.value)
-  previewUrl.value = null
-}
-
-// Closing the upload dialog without submitting must discard the pending file
-// and preview; otherwise reopening shows a stale preview and a working upload
-// while the file picker no longer lists the selected file.
-watch(showUploadDialog, (isOpen) => {
-  if (!isOpen) {
-    resetUploadState()
-    uploadDialogRef.value?.clearFiles()
-  }
-})
-
-async function doUpload() {
-  if (!canUpload.value) return
-  if (uploading.value) return
-  const file = uploadForm.value.file
-  if (!file) return ElMessage.error('请选择文件')
-  if (!uploadForm.value.texture_type) return ElMessage.error('请选择纹理类型')
-
-  const formData = new FormData()
-  formData.append('file', file)
-  formData.append('texture_type', uploadForm.value.texture_type)
-  if (uploadForm.value.texture_type === 'skin') {
-    formData.append('model', uploadForm.value.model || 'default')
-  }
-  formData.append('note', uploadForm.value.note || '')
-  formData.append('is_public', uploadForm.value.is_public ? 'true' : 'false')
-
-  uploading.value = true
-  try {
-    await uploadTexture(formData)
-    ElMessage.success('上传成功')
-    showUploadDialog.value = false
-    await refreshFirstPage()
-  } catch (e: unknown) {
-    ElMessage.error('上传失败: ' + getErrorMessage(e, '上传失败'))
-  } finally {
-    uploading.value = false
-  }
-}
-
 async function confirmDelete() {
   const target = selectedTexture.value
   if (!target || !canRead.value || !canDelete.value || !detailReady.value) return
@@ -463,7 +403,6 @@ async function doApply() {
 
 onUnmounted(() => {
   profilesGeneration++
-  disposeLocalTextureUrl(previewUrl.value)
 })
 watch(
   [() => session.user?.id, canRead],

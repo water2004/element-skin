@@ -229,7 +229,8 @@ describe('DashboardWardrobe texture visibility', () => {
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:a.png')
       expect(document.body.textContent).toContain('选择文件后即可在此预览')
 
-      buttonByText(document.body, '确认上传').click()
+      expect(buttonByText(document.body, '确认上传')).toBeUndefined()
+      await setup.doUpload()
       await flushUI()
 
       expect(textureApiMocks.uploadTexture).not.toHaveBeenCalled()
@@ -281,6 +282,7 @@ describe('DashboardWardrobe texture visibility', () => {
     const mounted = mountWardrobe()
     try {
       const setup = mounted.setup
+      setup.showUploadDialog = true
       setup.handleFileChange({ raw: new File(['a'], 'a.png', { type: 'image/png' }) })
       await flushUI()
       expect(setup.previewUrl).toBe('blob:a.png')
@@ -302,6 +304,7 @@ describe('DashboardWardrobe texture visibility', () => {
   it('warns when a second file is selected beyond the upload limit', async () => {
     const mounted = mountWardrobe()
     try {
+      mounted.setup.showUploadDialog = true
       mounted.setup.handleFileExceed()
       await flushUI()
       expect(document.body.textContent).toContain('最多只能上传 1 个文件')

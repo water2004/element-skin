@@ -11,7 +11,7 @@ export function createDefaultUploadForm(): TextureUploadForm {
     texture_type: 'skin',
     model: 'default',
     note: '',
-    is_public: false,
+    is_public: true,
     file: null,
   }
 }

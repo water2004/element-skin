@@ -504,15 +504,14 @@ describe('independent and sensitive form lifecycles', () => {
     button(mounted.host, '上传纹理').click()
     await settle()
     await input(
-      dialog().querySelector<HTMLInputElement>('input[placeholder="给这个纹理添加备注（可选）"]')!,
+      dialog().querySelector<HTMLInputElement>('input[placeholder="请输入纹理名称"]')!,
       'Upload draft',
     )
     clickMask()
     await settle()
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(
-      dialog().querySelector<HTMLInputElement>('input[placeholder="给这个纹理添加备注（可选）"]')!
-        .value,
+      dialog().querySelector<HTMLInputElement>('input[placeholder="请输入纹理名称"]')!.value,
     ).toBe('Upload draft')
     await selectUpload(dialog())
     expect(dialog().textContent).toContain(uploadFileData.name)
@@ -523,8 +522,7 @@ describe('independent and sensitive form lifecycles', () => {
     await settle()
     expect(dialog().textContent).not.toContain(uploadFileData.name)
     expect(
-      dialog().querySelector<HTMLInputElement>('input[placeholder="给这个纹理添加备注（可选）"]')!
-        .value,
+      dialog().querySelector<HTMLInputElement>('input[placeholder="请输入纹理名称"]')!.value,
     ).toBe('')
     expect(dialog().textContent).toContain('选择文件后即可在此预览')
     expect(api.uploadTexture).not.toHaveBeenCalled()
@@ -559,7 +557,7 @@ describe('independent and sensitive form lifecycles', () => {
     expect(payload.get('texture_type')).toBe('skin')
     expect(payload.get('model')).toBe('default')
     expect(payload.get('note')).toBe('')
-    expect(payload.get('is_public')).toBe('false')
+    expect(payload.get('is_public')).toBe('true')
     expect(button(dialog(), '取消').disabled).toBe(true)
     expect([...dialog().querySelectorAll('input')].every((el) => el.disabled)).toBe(true)
     document.dispatchEvent(
@@ -571,7 +569,9 @@ describe('independent and sensitive form lifecycles', () => {
     expect(confirm).not.toHaveBeenCalled()
     pending.reject(new Error('upload failed'))
     await settle()
-    expect(ElMessage.error).toHaveBeenLastCalledWith('上传失败: upload failed')
+    expect(ElMessage.error).toHaveBeenLastCalledWith(
+      '上传失败: upload failed；未能确认写入结果，请核对后再重试',
+    )
     expect(dialog().textContent).toContain(uploadFileData.name)
     expect(revoke).not.toHaveBeenCalled()
     button(dialog(), '确认上传').click()
