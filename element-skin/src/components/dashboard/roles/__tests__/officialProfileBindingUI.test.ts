@@ -191,6 +191,10 @@ describe('official profile binding UI', () => {
       identities,
       bindings: [binding],
       loading: false,
+      dirty: false,
+      identityId: 'identity-2',
+      resourcesLoading: false,
+      resourcesError: '',
       'onUpdate:visible': () => undefined,
     })
     await flushUI()

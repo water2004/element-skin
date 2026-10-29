@@ -1,8 +1,9 @@
-import { getCurrentScope, onScopeDispose, ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getRemoteYggProfiles, importRemoteYggProfiles } from '@/api/remote-ygg'
 import type { YggdrasilImportResult } from '@/api/types'
-import { getErrorMessage } from '@/utils/error'
+import { getErrorMessage, getErrorStatus } from '@/utils/error'
+import { useDialogFlow } from '@/composables/useDialogFlow'
 
 export interface RemoteYggProfile {
   id: string
@@ -10,6 +11,9 @@ export interface RemoteYggProfile {
 }
 
 export interface RemoteYggImportDeps {
+  actorKey: Readonly<Ref<string | null>>
+  allowed: Readonly<Ref<boolean>>
+  blocked: Readonly<Ref<boolean>>
   getProfiles?: typeof getRemoteYggProfiles
   importProfiles?: typeof importRemoteYggProfiles
   onImported?: () => Promise<void> | void
@@ -45,15 +49,43 @@ export function remoteYggImportResultMessage(result: Partial<YggdrasilImportResu
   } as const
 }
 
-export function useRemoteYggProfileImport(deps: RemoteYggImportDeps = {}) {
-  const showYggImportDialog = ref(false)
+export function useRemoteYggProfileImport(deps: RemoteYggImportDeps) {
   const yggStep = ref<'input' | 'select'>('input')
   const yggApiUrl = ref('')
   const yggUsername = ref('')
   const yggPassword = ref('')
   const yggProfiles = ref<RemoteYggProfile[]>([])
   const selectedYggProfiles = ref<string[]>([])
-  const yggLoading = ref(false)
+  let previewRevision = 0
+  // The import endpoint still requires the source URL after credentials are cleared.
+  let importApiUrl = ''
+  const credentials = computed(() => ({
+    api_url: yggApiUrl.value,
+    username: yggUsername.value,
+    password: yggPassword.value,
+  }))
+  const flow = useDialogFlow({
+    actorKey: deps.actorKey,
+    allowed: deps.allowed,
+    dirty: computed(
+      () =>
+        !!yggApiUrl.value ||
+        !!yggUsername.value ||
+        !!yggPassword.value ||
+        yggStep.value === 'select',
+    ),
+    reset: resetYggImport,
+  })
+  watch(
+    credentials,
+    () => {
+      previewRevision++
+      importApiUrl = ''
+      yggProfiles.value = []
+      selectedYggProfiles.value = []
+    },
+    { flush: 'sync' },
+  )
 
   const previewProfiles = deps.getProfiles ?? getRemoteYggProfiles
   const importProfiles = deps.importProfiles ?? importRemoteYggProfiles
@@ -62,91 +94,115 @@ export function useRemoteYggProfileImport(deps: RemoteYggImportDeps = {}) {
   const notifyError = deps.error ?? ElMessage.error
 
   async function getYggProfiles() {
-    if (yggLoading.value) return
+    if (
+      yggStep.value !== 'input' ||
+      !flow.open.value ||
+      flow.busy.value ||
+      deps.blocked.value ||
+      !deps.allowed.value
+    )
+      return
     if (!yggApiUrl.value || !yggUsername.value || !yggPassword.value) {
       notifyWarning('请填写完整信息')
       return
     }
+    const current = flow.start()
+    if (!current) return
+    const input = { ...credentials.value }
+    const version = previewRevision
     try {
-      yggLoading.value = true
-      const res = await previewProfiles({
-        api_url: yggApiUrl.value,
-        username: yggUsername.value,
-        password: yggPassword.value,
-      })
-
-      yggProfiles.value = res.data.items
-      if (yggProfiles.value.length === 0) {
+      const res = await previewProfiles(input)
+      if (!current() || version !== previewRevision) return
+      const profiles = res.data.items
+      clearCredentials()
+      if (profiles.length === 0) {
         notifyWarning('该账户下没有角色')
       } else {
+        importApiUrl = input.api_url
+        yggProfiles.value = profiles
         yggStep.value = 'select'
-        selectedYggProfiles.value = yggProfiles.value.map((profile) => profile.id)
+        selectedYggProfiles.value = []
       }
     } catch (e: unknown) {
-      notifyError('获取失败: ' + getErrorMessage(e, '获取失败'))
+      if (current() && version === previewRevision)
+        notifyError('获取失败: ' + getErrorMessage(e, '获取失败'))
     } finally {
-      yggLoading.value = false
+      flow.finish(current)
     }
   }
 
   async function importYggProfile() {
-    if (yggLoading.value) return
+    if (!flow.open.value || flow.busy.value || deps.blocked.value || !deps.allowed.value) return
     const selectedProfiles = selectedRemoteYggProfiles(yggProfiles.value, selectedYggProfiles.value)
     if (selectedProfiles.length === 0) return
-
+    if (
+      yggStep.value !== 'select' ||
+      !importApiUrl ||
+      selectedYggProfiles.value.some(
+        (id) => !yggProfiles.value.some((profile) => profile.id === id),
+      )
+    ) {
+      notifyWarning('请重新获取角色并选择有效角色')
+      return
+    }
+    const payload = { api_url: importApiUrl, profiles: remoteYggImportPayload(selectedProfiles) }
+    const current = flow.start()
+    if (!current) return
+    let result: YggdrasilImportResult
     try {
-      yggLoading.value = true
-      const res = await importProfiles({
-        api_url: yggApiUrl.value,
-        profiles: remoteYggImportPayload(selectedProfiles),
-      })
-
-      const notice = remoteYggImportResultMessage(res.data)
-      if (notice.type === 'warning') {
-        notifyWarning(notice.message)
-      } else {
-        notifySuccess(notice.message)
-      }
-      showYggImportDialog.value = false
-      await deps.onImported?.()
-      resetYggImport()
+      const res = await importProfiles(payload)
+      result = res.data
     } catch (e: unknown) {
-      notifyError('导入失败: ' + getErrorMessage(e, '导入失败'))
+      if (current())
+        notifyError(
+          '导入失败: ' +
+            getErrorMessage(e, '导入失败') +
+            (!getErrorStatus(e) ? '；未能确认写入结果，请核对后再重试' : ''),
+        )
+      return
     } finally {
-      yggLoading.value = false
+      flow.finish(current)
+    }
+    if (!current()) return
+    const notice = remoteYggImportResultMessage(result)
+    if (notice.type === 'warning') notifyWarning(notice.message)
+    else notifySuccess(notice.message)
+    if (result.success_count === 0) return
+    flow.open.value = false
+    const completed = flow.snapshot()
+    try {
+      await deps.onImported?.()
+    } catch {
+      if (completed()) notifyWarning('导入结果已确认，但页面信息刷新失败')
     }
   }
 
   function resetYggImport() {
+    previewRevision++
+    importApiUrl = ''
     yggStep.value = 'input'
-    yggApiUrl.value = ''
-    yggUsername.value = ''
-    yggPassword.value = ''
+    clearCredentials()
     yggProfiles.value = []
     selectedYggProfiles.value = []
   }
 
-  function handleYggDialogClose(done?: () => void) {
-    if (yggLoading.value) return
-    resetYggImport()
-    showYggImportDialog.value = false
-    if (done && typeof done === 'function') done()
+  function clearCredentials() {
+    yggApiUrl.value = ''
+    yggUsername.value = ''
+    yggPassword.value = ''
   }
 
-  if (getCurrentScope()) onScopeDispose(resetYggImport)
-
   return {
-    showYggImportDialog,
+    showYggImportDialog: flow.open,
     yggStep,
     yggApiUrl,
     yggUsername,
     yggPassword,
     yggProfiles,
     selectedYggProfiles,
-    yggLoading,
+    yggLoading: flow.busy,
+    hasChanges: flow.hasChanges,
     getYggProfiles,
     importYggProfile,
-    resetYggImport,
-    handleYggDialogClose,
   }
 }

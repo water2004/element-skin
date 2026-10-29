@@ -679,7 +679,9 @@ describe('independent and sensitive form lifecycles', () => {
     expect(dialog().querySelector('input')!.value).toBe('NewPlayer')
     pending.reject(new Error('role unavailable'))
     await settle()
-    expect(ElMessage.error).toHaveBeenLastCalledWith('创建失败: role unavailable')
+    expect(ElMessage.error).toHaveBeenLastCalledWith(
+      '创建失败: role unavailable；未能确认写入结果，请核对后再重试',
+    )
     expect(dialog().querySelector('input')!.value).toBe('NewPlayer')
     button(dialog(), '创建').click()
     await settle()
@@ -690,31 +692,18 @@ describe('independent and sensitive form lifecycles', () => {
   })
   it('keeps a cancelled mask draft, discards on explicit cancel, and starts empty on reopen', async () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
-    const state = reactive({ open: true, name: '', creating: false })
-    await mount(() =>
-      h(CreateRoleDialog, {
-        visible: state.open,
-        name: state.name,
-        creating: state.creating,
-        'onUpdate:visible': (v) => {
-          state.open = v
-        },
-        'onUpdate:name': (v) => {
-          state.name = v
-        },
-      }),
-    )
+    const mounted = await mount(() => h(DashboardRoles))
+    button(mounted.host, '新建角色').click()
+    await settle()
     await input(dialog().querySelector('input')!, 'NewPlayer')
     clickMask()
     await settle()
-    expect(state).toEqual({ open: true, name: 'NewPlayer', creating: false })
+    expect(dialog().querySelector('input')!.value).toBe('NewPlayer')
     expect(confirm).toHaveBeenCalledTimes(1)
     button(dialog(), '取消').click()
     await settle()
-    expect(state.name).toBe('')
-    expect(state.open).toBe(false)
     expect(confirm).toHaveBeenCalledTimes(1)
-    state.open = true
+    button(mounted.host, '新建角色').click()
     await settle()
     expect(dialog().querySelector('input')!.value).toBe('')
   })
@@ -729,6 +718,7 @@ describe('independent and sensitive form lifecycles', () => {
         visible: state.open,
         name: state.name,
         creating: state.creating,
+        dirty: !!state.name,
         onCreate: create,
         'onUpdate:visible': (v) => {
           state.open = v

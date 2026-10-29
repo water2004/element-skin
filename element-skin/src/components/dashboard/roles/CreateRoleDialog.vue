@@ -4,10 +4,9 @@
     title="新建角色"
     class="dialog-create-role"
     :busy="creating"
-    :dirty="hasChanges"
-    @closed="name = ''"
+    :dirty="dirty"
   >
-    <el-form label-width="100px" :disabled="creating">
+    <el-form label-width="100px" :disabled="creating" @submit.prevent="submit">
       <el-form-item label="角色名称">
         <div class="w-full">
           <el-input v-model="name" placeholder="请输入角色名称" maxlength="16" show-word-limit />
@@ -29,21 +28,11 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
 import { Check } from '@element-plus/icons-vue'
-import { computed, watch } from 'vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
-import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
 
 const visible = defineModel<boolean>('visible', { required: true })
 const name = defineModel<string>('name', { required: true })
-const props = defineProps<{ creating: boolean }>()
-const { hasChanges, capture } = useDirtySnapshot(computed(() => name.value))
-watch(
-  visible,
-  (open) => {
-    if (open) capture()
-  },
-  { immediate: true },
-)
+const props = defineProps<{ creating: boolean; dirty: boolean }>()
 
 const emit = defineEmits<{
   create: []

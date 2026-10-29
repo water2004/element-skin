@@ -7,7 +7,7 @@
       ><template #actions>
         <UiButton
           v-if="canCreateOfficialBinding"
-          :disabled="viewer.blocked.value"
+          :disabled="creationBlocked"
           size="large"
           variant="secondary"
           tone="success"
@@ -20,9 +20,9 @@
         </UiButton>
         <UiButton
           v-if="canCreateRole"
-          :disabled="viewer.blocked.value"
+          :disabled="creationBlocked"
           size="large"
-          @click="showYggImportDialog = true"
+          @click="openCreationDialog('import')"
           variant="secondary"
           tone="warning"
           hover-effect
@@ -33,9 +33,9 @@
         </UiButton>
         <UiButton
           v-if="canCreateRole"
-          :disabled="viewer.blocked.value"
+          :disabled="creationBlocked"
           size="large"
-          @click="showCreateRoleDialog = true"
+          @click="openCreationDialog('create')"
           variant="primary"
           hover-effect
           :icon="Plus"
@@ -160,14 +160,19 @@
       v-model:visible="showCreateRoleDialog"
       v-model:name="newRoleName"
       :creating="creatingRole"
+      :dirty="creation.hasChanges.value"
       @create="createRole"
     />
 
     <OfficialBindingDialog
       v-model:visible="showOfficialBindingDialog"
+      v-model:identity-id="identityId"
       :identities="externalIdentities"
       :bindings="officialBindings"
       :loading="bindingLoading"
+      :dirty="binding.hasChanges.value"
+      :resources-loading="!bindingResourcesReady && !bindingResourcesError"
+      :resources-error="bindingResourcesError"
       @confirm="bindOfficialProfile"
       @manage-identities="goToIdentities"
     />
@@ -181,7 +186,7 @@
       :step="yggStep"
       :profiles="yggProfiles"
       :loading="yggLoading"
-      @cancel="handleYggDialogClose"
+      :dirty="yggHasChanges"
       @next="getYggProfiles"
       @confirm="importYggProfile"
     />
@@ -204,12 +209,12 @@ import OfficialBindingDialog from '@/components/dashboard/roles/OfficialBindingD
 import RemoteYggImportDialog from '@/components/dashboard/roles/RemoteYggImportDialog.vue'
 import { textureAssetUrl as texturesUrl } from '@/components/textures/textureAssets'
 import { useRemoteYggProfileImport } from '@/components/dashboard/roles/useRemoteYggProfileImport'
+import { useRoleCreationFlows } from '@/components/dashboard/roles/useRoleCreationFlows'
 import { useCursorPagination } from '@/composables/useCursorPagination'
 import { useViewerSession } from '@/composables/useViewerSession'
 import { useAvatar } from '@/composables/useAvatar'
 import {
   getProfiles,
-  createProfile,
   patchProfile,
   deleteProfile,
   clearProfileSkin,
@@ -220,12 +225,10 @@ import { getExternalIdentities } from '@/api/identity'
 import { useSessionStore } from '@/stores/session'
 import { storeToRefs } from 'pinia'
 import {
-  createOfficialProfileBinding,
   deleteOfficialProfileBinding,
   getOfficialProfileBindings,
   syncOfficialProfileBinding,
 } from '@/api/official-profiles'
-import { getErrorMessage, isExternalIdentityReauthorizationRequired } from '@/utils/error'
 
 const { setAvatar } = useAvatar()
 
@@ -243,10 +246,6 @@ const loading = ref(false)
 const listError = ref('')
 let listRequest = 0
 
-const showCreateRoleDialog = ref(false)
-const creatingRole = ref(false)
-const newRoleName = ref('')
-
 const showPreviewDialog = ref(false)
 const selectedProfile = ref<Profile | null>(null)
 const viewer = useViewerSession(
@@ -260,8 +259,7 @@ onBeforeUnmount(() => {
 })
 const externalIdentities = ref<ExternalIdentity[]>([])
 const officialBindings = ref<OfficialProfileBinding[]>([])
-const showOfficialBindingDialog = ref(false)
-const bindingLoading = ref(false)
+const identityState = ref<'ready' | 'loading' | 'error' | 'forbidden'>('forbidden')
 
 const permissionSet = computed(() => new Set(user.value?.permissions || []))
 const sessionPending = computed(() => !sessionStore.authReady && !sessionStore.user)
@@ -283,6 +281,51 @@ const canDeleteOfficialBinding = computed(() =>
   permissionSet.value.has('official_profile.delete.owned'),
 )
 
+const actorKey = computed(() => (user.value ? `${sessionStore.generation}:${user.value.id}` : null))
+const bindingResourcesReady = computed(
+  () =>
+    identityState.value === 'ready' &&
+    (!permissionSet.value.has('official_profile.read.owned') || officialState.value === 'ready'),
+)
+const bindingResourcesError = computed(() =>
+  identityState.value === 'error'
+    ? '外部身份加载失败，请关闭后重试'
+    : officialState.value === 'error'
+      ? '正版绑定加载失败，请关闭后重试'
+      : '',
+)
+const {
+  creation,
+  name: newRoleName,
+  createRole,
+  binding,
+  identityId,
+  bindOfficialProfile,
+} = useRoleCreationFlows({
+  actorKey,
+  canCreate: canCreateRole,
+  canBind: canCreateOfficialBinding,
+  blocked: computed(() => viewer.blocked.value || yggLoading.value),
+  identities: externalIdentities,
+  bindings: officialBindings,
+  bindingReady: bindingResourcesReady,
+  onCreated: async () => {
+    await Promise.all([refreshFirstPage(), fetchMe()])
+    if (listError.value) throw new Error('Role list could not be refreshed')
+  },
+  onBound: async () => {
+    const [, resourcesReady] = await Promise.all([
+      refreshFirstPage(),
+      fetchOfficialResources(),
+      fetchMe(),
+    ])
+    if (!resourcesReady || listError.value)
+      throw new Error('Binding resources could not be refreshed')
+  },
+})
+const { open: showCreateRoleDialog, busy: creatingRole } = creation
+const { open: showOfficialBindingDialog, busy: bindingLoading } = binding
+
 const {
   showYggImportDialog,
   yggStep,
@@ -294,13 +337,26 @@ const {
   yggLoading,
   getYggProfiles,
   importYggProfile,
-  handleYggDialogClose,
+  hasChanges: yggHasChanges,
 } = useRemoteYggProfileImport({
+  actorKey,
+  allowed: canCreateRole,
+  blocked: computed(() => viewer.blocked.value || creatingRole.value || bindingLoading.value),
   async onImported() {
-    await refreshFirstPage()
-    await fetchMe()
+    await Promise.all([refreshFirstPage(), fetchMe()])
+    if (listError.value) throw new Error('Role list could not be refreshed')
   },
 })
+const creationBlocked = computed(
+  () => viewer.blocked.value || creatingRole.value || bindingLoading.value || yggLoading.value,
+)
+
+async function openCreationDialog(kind: 'create' | 'bind' | 'import') {
+  if (creationBlocked.value || !(await viewer.allowChange())) return
+  if (kind === 'create' && canCreateRole.value) showCreateRoleDialog.value = true
+  if (kind === 'bind' && canCreateOfficialBinding.value) showOfficialBindingDialog.value = true
+  if (kind === 'import' && canCreateRole.value) showYggImportDialog.value = true
+}
 
 async function openPreviewDialog(profile: Profile) {
   if (!canRead.value || !(await viewer.allowChange())) return
@@ -313,58 +369,44 @@ function officialBindingFor(profileId: string) {
 }
 
 function openOfficialBindingDialog() {
-  if (!canCreateOfficialBinding.value) return
-  showOfficialBindingDialog.value = true
+  void openCreationDialog('bind')
 }
 
 function goToIdentities() {
-  showOfficialBindingDialog.value = false
+  if (bindingLoading.value) return
   void router.push('/dashboard/identities')
 }
 
 async function fetchOfficialResources() {
   const generation = ++officialGeneration
+  const actor = actorKey.value
   const canReadBindings = permissionSet.value.has('official_profile.read.owned')
+  const canReadIdentities = permissionSet.value.has('external_identity.read.owned')
   officialState.value = canReadBindings ? 'loading' : 'forbidden'
+  identityState.value = canReadIdentities ? 'loading' : 'forbidden'
+  if (!actor) return false
   const [identities, bindings] = await Promise.allSettled([
-    permissionSet.value.has('external_identity.read.owned')
-      ? getExternalIdentities()
-      : Promise.resolve(null),
+    canReadIdentities ? getExternalIdentities() : Promise.resolve(null),
     canReadBindings ? getOfficialProfileBindings() : Promise.resolve(null),
   ])
-  if (generation !== officialGeneration) return
-  if (identities.status === 'fulfilled')
+  if (generation !== officialGeneration || actor !== actorKey.value) return false
+  if (identities.status === 'fulfilled') {
     externalIdentities.value = identities.value?.data.items || []
-  else ElMessage.error('外部身份加载失败')
+    identityState.value = canReadIdentities ? 'ready' : 'forbidden'
+  } else {
+    externalIdentities.value = []
+    identityState.value = 'error'
+    ElMessage.error('外部身份加载失败')
+  }
   if (bindings.status === 'fulfilled') {
     officialBindings.value = bindings.value?.data.items || []
     officialState.value = canReadBindings ? 'ready' : 'forbidden'
   } else {
+    officialBindings.value = []
     officialState.value = 'error'
     ElMessage.error('正版绑定加载失败')
   }
-}
-
-async function bindOfficialProfile(payload: { identity_id: string }) {
-  if (!canCreateOfficialBinding.value) return
-  if (bindingLoading.value) return
-  try {
-    bindingLoading.value = true
-    await createOfficialProfileBinding(payload)
-    showOfficialBindingDialog.value = false
-    ElMessage.success('正版角色已绑定；可在角色详情中同步正版数据')
-    await Promise.all([refreshFirstPage(), fetchOfficialResources()])
-    await fetchMe()
-  } catch (e: unknown) {
-    if (isExternalIdentityReauthorizationRequired(e)) {
-      ElMessage.error('该 Microsoft 身份授权已失效，请前往身份管理页重新登录')
-      await fetchOfficialResources()
-    } else {
-      ElMessage.error('绑定失败: ' + getErrorMessage(e, '绑定失败'))
-    }
-  } finally {
-    bindingLoading.value = false
-  }
+  return identities.status === 'fulfilled' && bindings.status === 'fulfilled'
 }
 
 function updateLocalProfile(target: Profile, patch: Partial<Profile>) {
@@ -437,9 +479,10 @@ async function fetchProfiles() {
   if (!canRead.value) return
   listError.value = ''
   const request = ++listRequest
-  const actorId = sessionStore.user?.id
+  const actor = actorKey.value
   const active = viewer.snapshot()
-  const current = () => active() && request === listRequest && actorId === sessionStore.user?.id
+  const current = () =>
+    active() && request === listRequest && actor === actorKey.value && canRead.value
   loading.value = true
   try {
     const params = {
@@ -490,26 +533,6 @@ async function handlePageSizeChange(value: number) {
 async function refreshFirstPage() {
   pagination.reset()
   await fetchProfiles()
-}
-
-async function createRole() {
-  if (!canCreateRole.value) return
-  if (creatingRole.value) return
-  const name = (newRoleName.value || '').trim()
-  if (!name) return ElMessage.error('请输入角色名称')
-  creatingRole.value = true
-  try {
-    await createProfile({ name })
-    newRoleName.value = ''
-    showCreateRoleDialog.value = false
-    ElMessage.success('创建成功')
-    await refreshFirstPage()
-    fetchMe()
-  } catch (e: unknown) {
-    ElMessage.error('创建失败: ' + getErrorMessage(e, '创建失败'))
-  } finally {
-    creatingRole.value = false
-  }
 }
 
 async function refreshAccountAfterWrite() {
@@ -612,11 +635,13 @@ function profileForAction(id: string) {
 
 watch(
   [
-    () => user.value?.id,
+    actorKey,
     () => permissionSet.value.has('official_profile.read.owned'),
     () => permissionSet.value.has('external_identity.read.owned'),
   ],
   () => {
+    externalIdentities.value = []
+    officialBindings.value = []
     void fetchOfficialResources()
   },
   { immediate: true },

@@ -3,18 +3,17 @@
     v-model="visible"
     title="从外部皮肤站导入角色"
     class="dialog-ygg-import"
-    :before-close="beforeClose"
     :busy="loading"
-    :dirty="!!apiUrl || !!username || !!password || step === 'select'"
+    :dirty="dirty"
   >
     <div v-if="step === 'input'">
-      <el-form label-position="top" :disabled="loading">
+      <el-form label-position="top" :disabled="loading" @submit.prevent="next">
         <el-form-item label="Yggdrasil API 地址">
           <el-input v-model="apiUrl" placeholder="https://skin.example.com/api/yggdrasil" />
           <div class="form-tip">通常以 /api/yggdrasil 结尾</div>
         </el-form-item>
-        <el-form-item label="用户名/邮箱">
-          <el-input v-model="username" placeholder="外部皮肤站的登录用户名" />
+        <el-form-item label="邮箱/角色名">
+          <el-input v-model="username" placeholder="外部皮肤站的邮箱或角色名" />
         </el-form-item>
         <el-form-item label="密码">
           <el-input
@@ -52,7 +51,7 @@
     <template #footer="{ requestClose }">
       <div class="dialog-footer">
         <el-button :disabled="loading" @click="requestClose">取消</el-button>
-        <el-button v-if="step === 'input'" type="primary" :loading="loading" @click="$emit('next')">
+        <el-button v-if="step === 'input'" type="primary" :loading="loading" @click="next">
           下一步
         </el-button>
         <UiButton
@@ -61,7 +60,7 @@
           v-else
           :loading="loading"
           :disabled="selectedProfiles.length === 0"
-          @click="$emit('confirm')"
+          @click="confirm"
         >
           确认导入
         </UiButton>
@@ -86,17 +85,18 @@ const props = defineProps<{
   step: 'input' | 'select'
   profiles: Array<{ id: string; name: string }>
   loading: boolean
+  dirty: boolean
 }>()
 
 const emit = defineEmits<{
-  cancel: []
   next: []
   confirm: []
 }>()
 
-function beforeClose(done?: () => void) {
-  if (props.loading) return
-  emit('cancel')
-  if (done) done()
+function next() {
+  if (!props.loading) emit('next')
+}
+function confirm() {
+  if (!props.loading && selectedProfiles.value.length) emit('confirm')
 }
 </script>

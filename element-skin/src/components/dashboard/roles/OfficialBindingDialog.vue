@@ -3,9 +3,8 @@
     v-model="visible"
     title="绑定正版角色"
     :busy="loading"
-    :dirty="hasChanges"
+    :dirty="dirty"
     :destroy-on-close="true"
-    @closed="selectedIdentityId = ''"
   >
     <div class="grid gap-5 py-2">
       <el-alert
@@ -16,7 +15,15 @@
         description="如果该 UUID 已属于您，将直接建立绑定；如果不存在，将自动创建角色；如果已属于其他用户，则会拒绝绑定。"
       />
 
-      <el-form v-if="availableMicrosoftIdentities.length" label-position="top" :disabled="loading">
+      <p v-if="resourcesLoading" role="status">可用身份加载中</p>
+      <el-alert v-if="resourcesError" :title="resourcesError" type="error" :closable="false" />
+
+      <el-form
+        v-if="availableMicrosoftIdentities.length && !resourcesLoading && !resourcesError"
+        label-position="top"
+        :disabled="loading"
+        @submit.prevent="confirm"
+      >
         <el-form-item label="选择 Microsoft 账户" required>
           <el-select
             v-model="selectedIdentityId"
@@ -52,7 +59,7 @@
       </div>
 
       <el-empty
-        v-if="!availableMicrosoftIdentities.length"
+        v-if="!availableMicrosoftIdentities.length && !resourcesLoading && !resourcesError"
         :description="
           !microsoftIdentities.length
             ? '请先在身份管理页绑定 Microsoft 账号'
@@ -75,7 +82,11 @@
           hover-effect
           variant="primary"
           :loading="loading"
-          :disabled="!selectedIdentityId"
+          :disabled="
+            resourcesLoading ||
+            !!resourcesError ||
+            !availableMicrosoftIdentities.some((identity) => identity.id === selectedIdentityId)
+          "
           @click="confirm"
         >
           建立绑定
@@ -87,38 +98,35 @@
 
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import type { ExternalIdentity, OfficialProfileBinding } from '@/api/types'
-import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
+import { availableOfficialBindingIdentities, isUsableMicrosoftIdentity } from './officialBinding'
 
 const visible = defineModel<boolean>('visible', { required: true })
+const selectedIdentityId = defineModel<string>('identityId', { required: true })
 const props = defineProps<{
   identities: ExternalIdentity[]
   bindings: OfficialProfileBinding[]
   loading: boolean
+  dirty: boolean
+  resourcesLoading: boolean
+  resourcesError: string
 }>()
 const emit = defineEmits<{
-  confirm: [payload: { identity_id: string }]
+  confirm: []
   'manage-identities': []
 }>()
 
-const selectedIdentityId = ref('')
-const { hasChanges, capture } = useDirtySnapshot(selectedIdentityId)
 const microsoftIdentities = computed(() =>
   props.identities.filter((identity) => identity.provider_adapter === 'microsoft'),
 )
 const usableMicrosoftIdentities = computed(() =>
-  microsoftIdentities.value.filter(
-    (identity) => identity.authorization_status === 'active' && identity.provider_enabled,
-  ),
-)
-const boundIdentityIds = computed(
-  () => new Set(props.bindings.map((binding) => binding.identity_id)),
+  microsoftIdentities.value.filter(isUsableMicrosoftIdentity),
 )
 const availableMicrosoftIdentities = computed(() =>
-  usableMicrosoftIdentities.value.filter((identity) => !boundIdentityIds.value.has(identity.id)),
+  availableOfficialBindingIdentities(props.identities, props.bindings),
 )
 const attentionMicrosoftIdentities = computed(() =>
   microsoftIdentities.value.filter(
@@ -131,18 +139,13 @@ function identityLabel(identity: ExternalIdentity) {
 }
 
 function confirm() {
-  if (props.loading || !selectedIdentityId.value) return
-  emit('confirm', { identity_id: selectedIdentityId.value })
+  if (
+    props.loading ||
+    props.resourcesLoading ||
+    props.resourcesError ||
+    !availableMicrosoftIdentities.value.some((identity) => identity.id === selectedIdentityId.value)
+  )
+    return
+  emit('confirm')
 }
-
-watch(
-  visible,
-  (opened) => {
-    if (opened) {
-      selectedIdentityId.value = availableMicrosoftIdentities.value[0]?.id || ''
-      capture()
-    }
-  },
-  { immediate: true },
-)
 </script>
