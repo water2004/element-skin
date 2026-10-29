@@ -61,6 +61,7 @@ export function skinSnapshotCacheKey(options: {
 export function capeSnapshotCacheKey(options: { capeUrl: string; width: number; height: number }): string {
   return JSON.stringify({
     type: 'cape',
+    renderVersion: 2,
     capeUrl: options.capeUrl,
     width: options.width,
     height: options.height,

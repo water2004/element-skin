@@ -106,6 +106,7 @@ async function initViewer() {
         staticViewer = new skinview3d.SkinViewer({
           canvas: tempCanvas,
           ...config,
+          renderPaused: true,
         })
 
         if (staticViewer.playerObject) {
@@ -114,11 +115,13 @@ async function initViewer() {
 
         staticViewer.autoRotate = false
         staticViewer.camera.position.set(0, 10, -50)
-        staticViewer.camera.lookAt(0, 15, 0)
+        staticViewer.controls.target.set(0, 0, 0)
         staticViewer.zoom = 1.3
 
         await staticViewer.loadCape(props.capeUrl, { backEquipment: 'cape' })
         if (gen !== generation) return
+        // 与正常动画帧使用同一视点，不让图片解码速度决定截图方向。
+        staticViewer.controls.update()
         staticViewer.render()
         const blob = await canvasToBlob(tempCanvas)
         if (gen !== generation) return
