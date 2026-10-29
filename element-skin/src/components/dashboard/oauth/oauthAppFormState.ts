@@ -13,6 +13,18 @@ export interface OAuthAppFormState extends Omit<OAuthClientInput, 'webhook_endpo
   webhook_endpoints: WebhookEndpointForm[]
 }
 
+export function emptyOAuthAppForm(): OAuthAppFormState {
+  return {
+    name: '',
+    description: '',
+    redirect_uri: '',
+    website_url: '',
+    client_type: 'confidential',
+    permissions: [],
+    webhook_endpoints: [],
+  }
+}
+
 export function delegableOAuthPermissions(
   catalog: PermissionDefinition[],
   userPermissions: string[],

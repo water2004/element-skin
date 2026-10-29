@@ -38,16 +38,7 @@
         @focusout="scheduleHide"
         @keydown.esc.stop.prevent="close"
       >
-        <UiButton
-          variant="tertiary"
-          class="h-auto! max-w-full text-left"
-          :aria-label="`复制完整${label}`"
-          @click.stop="copy"
-          ><span class="flex min-w-0 flex-col items-start gap-1">
-            <code class="whitespace-normal break-all font-mono select-text">{{ value }}</code>
-            <span class="text-xs text-[var(--color-text-light)]">点击复制</span>
-          </span></UiButton
-        >
+        <CopyValue :label="label" :value="value" hint="点击复制" />
       </div>
     </el-popover>
     <span v-else class="text-[var(--color-text-light)]">未绑定</span>
@@ -56,8 +47,8 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import UiButton from '@/components/ui/UiButton.vue'
+import CopyValue from '@/components/common/CopyValue.vue'
 const props = defineProps<{ label: string; value?: string | null }>()
 const visible = ref(false)
 const trigger = ref<{ $el: HTMLElement } | null>(null)
@@ -123,13 +114,4 @@ watch(
   },
 )
 onBeforeUnmount(() => clearTimeout(timer))
-async function copy() {
-  if (!props.value) return
-  try {
-    await navigator.clipboard.writeText(props.value)
-    ElMessage.success('已复制')
-  } catch {
-    ElMessage.error('复制失败，请选择完整值手动复制')
-  }
-}
 </script>

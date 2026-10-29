@@ -2,6 +2,7 @@ import { createApp, h, nextTick, ref } from 'vue'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import IdentifierValue from '@/components/common/IdentifierValue.vue'
+import CopyValue from '@/components/common/CopyValue.vue'
 import ProfileCard from '@/components/common/ProfileCard.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import TextureCard from '@/components/textures/TextureCard.vue'
@@ -66,6 +67,55 @@ function visiblePopup() {
     (el) => el.style.display !== 'none' && el.textContent?.includes(fullHash),
   )!
 }
+
+describe('full copy values', () => {
+  it.each(['neutral', 'success'] as const)(
+    'copies the entire visible value with %s tone and no expandable popover',
+    async (tone) => {
+      const host = await mount(() =>
+        h(CopyValue, { label: 'Client Secret', value: fullHash, tone }),
+      )
+      const button = host.querySelector('button')!
+      expect(button.textContent?.trim()).toBe(fullHash)
+      expect(button.getAttribute('aria-label')).toBe('复制完整Client Secret')
+      expect(button.hasAttribute('aria-expanded')).toBe(false)
+      button.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+      await flush()
+      expect(document.querySelector('[role="tooltip"]')).toBeNull()
+      expect(writeText).not.toHaveBeenCalled()
+      host.querySelector('code')!.click()
+      await flush()
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(fullHash)
+      expect(ElMessage.success).toHaveBeenCalledExactlyOnceWith('已复制')
+    },
+  )
+
+  it('keeps the full selectable text and reports clipboard failure', async () => {
+    const host = await mount(() => h(CopyValue, { label: 'Client ID', value: fullHash }))
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    host.querySelector('button')!.click()
+    await flush()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(fullHash)
+    expect(host.querySelector('code')?.textContent).toBe(fullHash)
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith('复制失败，请选择完整值手动复制')
+  })
+
+  it('does not announce an old copy result after the value changes', async () => {
+    const value = ref(fullHash)
+    const host = await mount(() => h(CopyValue, { label: 'Client Secret', value: value.value }))
+    let finish!: () => void
+    writeText.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)))
+    host.querySelector('button')!.click()
+    value.value = ''
+    await nextTick()
+    finish()
+    await flush()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(fullHash)
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(ElMessage.error).not.toHaveBeenCalled()
+  })
+})
 
 describe('compact identifiers', () => {
   it('opens the first eight characters without copying and copies the exact full value', async () => {

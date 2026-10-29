@@ -1,9 +1,16 @@
-import { createApp, h, nextTick, ref } from 'vue'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import { createApp, h, nextTick } from 'vue'
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { createMemoryHistory, createRouter, RouterView, type RouteRecordRaw } from 'vue-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { OAuthClient, OAuthGrant } from '@/api/oauth'
-import type { PermissionDefinition, User } from '@/api/types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { OAuthClient } from '@/api/oauth'
+import {
+  client,
+  activeGrant,
+  profileReadPermission,
+  appEditorPermissions,
+  editableClient,
+} from './fixtures/oauthApplications'
+import type { User } from '@/api/types'
 import { createPinia } from 'pinia'
 import { useSessionStore } from '@/stores/session'
 import DashboardOAuthAppForm from '../DashboardOAuthAppForm.vue'
@@ -25,72 +32,153 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock('@/api/oauth', () => apiMocks)
 
-const client: OAuthClient = {
-  client_id: 'client-1',
-  owner_user_id: 'user-1',
-  name: 'Coverage app',
-  description: 'Coverage description',
-  redirect_uri: '',
-  website_url: '',
-  client_type: 'confidential',
-  status: 'pending',
-  created_at: 1000,
-  updated_at: 1000,
-  permissions: [],
-  webhook_endpoints: [],
-}
-
-const activeGrant: OAuthGrant = {
-  id: 'grant-1',
-  user_id: 'user-1',
-  subject_id: 'user:user-1',
-  client_id: client.client_id,
-  status: 'active',
-  created_at: 1000,
-  revoked_at: null,
-  permissions: ['profile.read.owned'],
-}
-
-const profileReadPermission: PermissionDefinition = {
-  id: 1,
-  code: 'profile.read.owned',
-  description: '读取自己的角色',
-  bit_index: 1,
-  resource: 'profile',
-  resource_description: '角色',
-  action: 'read',
-  action_description: '读取',
-  scope: 'user',
-  scope_description: '用户',
-}
+const cleanup: Array<() => void> = []
+const writeText = vi.fn()
+afterEach(() =>
+  cleanup
+    .splice(0)
+    .reverse()
+    .forEach((dispose) => dispose()),
+)
 
 beforeEach(() => {
   vi.clearAllMocks()
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  cleanup.push(() => scroll.mockRestore())
+  writeText.mockResolvedValue(undefined)
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  cleanup.push(() => {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  })
+  vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }))
   apiMocks.getPermissionCatalog.mockResolvedValue({ data: { permissions: [] } })
   apiMocks.getOAuthWebhookEventCatalog.mockResolvedValue({ data: { events: [] } })
+  apiMocks.getOAuthApp.mockResolvedValue({ data: client })
   apiMocks.listOAuthApps.mockResolvedValue({ data: { items: [client] } })
   apiMocks.listOAuthGrants.mockResolvedValue({ data: { items: [activeGrant] } })
   apiMocks.revokeOAuthGrant.mockResolvedValue({ data: undefined })
 })
 
 describe('OAuth application pages', () => {
-  it('creates an application with the exact form payload and shows its one-time secret', async () => {
-    apiMocks.createOAuthApp.mockResolvedValue({
-      data: { ...client, client_secret: 'client-secret-once' },
+  it('disables the full form and independent commands while rotating a secret', async () => {
+    apiMocks.getOAuthApp.mockResolvedValueOnce({ data: editableClient })
+    let finish!: (value: { data: OAuthClient }) => void
+    apiMocks.rotateOAuthSecret.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const mounted = await mountPage(
+      `/dashboard/oauth/apps/${client.client_id}/edit`,
+      [
+        { path: '/dashboard/oauth', name: 'dashboard-oauth', component: blankComponent() },
+        {
+          path: '/dashboard/oauth/apps/:client_id/edit',
+          name: 'dashboard-oauth-app-edit',
+          component: DashboardOAuthAppForm,
+        },
+      ],
+      appEditorPermissions,
+    )
+    await flushUI()
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {
+      expect(mounted.root.textContent).toContain('new-key')
+    })
+    findButton(mounted.root, '轮换 Client Secret').click()
+    await nextTick()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(mounted.root.querySelector<HTMLInputElement>('input')?.disabled).toBe(true)
+    expect(mounted.root.querySelector('.el-select .el-select__wrapper.is-disabled')).not.toBeNull()
+    expect(findButton(mounted.root, '添加 endpoint').disabled).toBe(true)
+    expect(findButton(mounted.root, '删除应用').disabled).toBe(true)
+    expect(findButton(mounted.root, '重新提交审核').disabled).toBe(true)
+    expect(findButton(mounted.root, '取消').disabled).toBe(true)
+    expect(
+      mounted.root.querySelector<HTMLButtonElement>('[aria-label="返回第三方应用"]')?.disabled,
+    ).toBe(true)
+    finish({ data: { ...editableClient, client_secret: 'new-key' } })
+    await flushUI()
+    expect(mounted.root.textContent).toContain('new-key')
+    expect(findButton(mounted.root, '删除应用').disabled).toBe(false)
+    expect(mounted.root.querySelector<HTMLInputElement>('input')?.disabled).toBe(false)
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'auto' })
+    await expectCopy(mounted.root, 'Client ID', client.client_id)
+    await expectCopy(mounted.root, 'Client Secret', 'new-key')
+  })
+
+  it('shows a create-only success result and its secret without another submit button', async () => {
+    apiMocks.createOAuthApp.mockResolvedValueOnce({
+      data: { ...client, client_secret: 'create-only-key' },
     })
     const mounted = await mountPage('/dashboard/oauth/apps/new', [
-      { path: '/dashboard/oauth', component: blankComponent() },
+      { path: '/dashboard/oauth', name: 'dashboard-oauth', component: blankComponent() },
       {
         path: '/dashboard/oauth/apps/new',
         name: 'dashboard-oauth-app-create',
         component: DashboardOAuthAppForm,
       },
-      {
-        path: '/dashboard/oauth/apps/:client_id/edit',
-        name: 'dashboard-oauth-app-edit',
-        component: DashboardOAuthAppForm,
-      },
     ])
+    await flushUI()
+    setInputValue(mounted.root.querySelector<HTMLInputElement>('input')!, 'Created')
+    await nextTick()
+    findButton(mounted.root, '提交审核').click()
+    await flushUI()
+    expect(mounted.root.textContent).toContain('应用已提交审核')
+    expect(mounted.root.textContent).toContain('create-only-key')
+    expect(mounted.root.querySelector('form')).toBeNull()
+    expect(buttonText(mounted.root)).not.toContain('提交审核')
+    expect(buttonText(mounted.root)).not.toContain('管理应用')
+    expect(apiMocks.getOAuthApp).not.toHaveBeenCalled()
+    await expectCopy(mounted.root, 'Client ID', client.client_id)
+    await expectCopy(mounted.root, 'Client Secret', 'create-only-key')
+  })
+
+  it('exposes retry instead of editable controls after a failed read', async () => {
+    apiMocks.getOAuthApp.mockRejectedValueOnce(new Error('read failed'))
+    const mounted = await mountPage(
+      `/dashboard/oauth/apps/${client.client_id}/edit`,
+      [
+        { path: '/dashboard/oauth', name: 'dashboard-oauth', component: blankComponent() },
+        {
+          path: '/dashboard/oauth/apps/:client_id/edit',
+          name: 'dashboard-oauth-app-edit',
+          component: DashboardOAuthAppForm,
+        },
+      ],
+      appEditorPermissions,
+    )
+    await flushUI()
+    expect(mounted.root.textContent).toContain('read failed')
+    expect(mounted.root.querySelector('form')).toBeNull()
+    findButton(mounted.root, '重试加载').click()
+    await flushUI()
+    expect(mounted.root.querySelector<HTMLInputElement>('input')?.value).toBe(client.name)
+    expect(mounted.root.textContent).not.toContain('read failed')
+  })
+
+  it('creates an application with the exact form payload and shows its one-time secret', async () => {
+    apiMocks.createOAuthApp.mockResolvedValue({
+      data: { ...client, client_secret: 'client-secret-once' },
+    })
+    const mounted = await mountPage(
+      '/dashboard/oauth/apps/new',
+      [
+        { path: '/dashboard/oauth', component: blankComponent() },
+        {
+          path: '/dashboard/oauth/apps/new',
+          name: 'dashboard-oauth-app-create',
+          component: DashboardOAuthAppForm,
+        },
+        {
+          path: '/dashboard/oauth/apps/:client_id/edit',
+          name: 'dashboard-oauth-app-edit',
+          component: DashboardOAuthAppForm,
+        },
+      ],
+      appEditorPermissions,
+    )
     await flushUI()
 
     const nameInput = mounted.root.querySelector('input') as HTMLInputElement | null
@@ -158,23 +246,7 @@ describe('OAuth application pages', () => {
   })
 
   it('loads and resubmits an edited application, rotates its secret, and deletes it', async () => {
-    const editable: OAuthClient = {
-      ...client,
-      name: 'Rejected app',
-      status: 'rejected',
-      permissions: ['profile.read.owned'],
-      webhook_endpoints: [
-        {
-          id: 'wh_1',
-          url: 'https://hooks.example/events',
-          status: 'active',
-          enabled: true,
-          events: ['profile.updated'],
-          created_at: 1000,
-          updated_at: 1000,
-        },
-      ],
-    }
+    const editable: OAuthClient = { ...editableClient, name: 'Rejected app' }
     apiMocks.getPermissionCatalog.mockResolvedValue({
       data: { permissions: [profileReadPermission] },
     })
@@ -365,18 +437,33 @@ async function mountPage(
   await router.push(path)
   await router.isReady()
   app.mount(host)
+  let mounted = true
+  const unmount = () => {
+    if (!mounted) return
+    mounted = false
+    app.unmount()
+    host.remove()
+  }
+  cleanup.push(unmount)
   return {
     root: host,
     router,
-    unmount: () => {
-      app.unmount()
-      host.remove()
-    },
+    unmount,
   }
 }
 
 function blankComponent() {
   return { render: () => h('div') }
+}
+
+async function expectCopy(root: HTMLElement, label: string, value: string) {
+  const button = root.querySelector<HTMLButtonElement>(`[aria-label="复制完整${label}"]`)!
+  expect(button.textContent?.trim()).toBe(value)
+  expect(button.hasAttribute('aria-expanded')).toBe(false)
+  button.click()
+  await flushUI()
+  expect(writeText).toHaveBeenLastCalledWith(value)
+  expect(ElMessage.success).toHaveBeenLastCalledWith('已复制')
 }
 
 function findButton(root: HTMLElement, text: string) {
