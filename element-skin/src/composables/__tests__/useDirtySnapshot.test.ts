@@ -9,8 +9,11 @@ describe('dirty fields and groups share one confirmed baseline', () => {
     value.name = 'loaded'
     expect(tracker.hasChanges.value).toBe(false)
     expect(tracker.hasFieldChanges('name')).toBe(false)
+    expect(tracker.baseline.value).toBeUndefined()
     tracker.capture()
+    expect(tracker.baseline.value).toEqual({ name: 'loaded', enabled: false })
     value.name = 'draft'
+    expect(tracker.baseline.value).toEqual({ name: 'loaded', enabled: false })
     value.enabled = true
     expect(tracker.hasFieldChanges('name')).toBe(true)
     expect(tracker.hasFieldChanges('enabled')).toBe(true)
@@ -34,6 +37,7 @@ describe('dirty fields and groups share one confirmed baseline', () => {
     expect(auth.hasFieldChanges('days')).toBe(true)
     expect(auth.hasChanges.value).toBe(true)
     auth.reset()
+    expect(auth.baseline.value).toBeUndefined()
     expect(auth.hasFieldChanges('days')).toBe(false)
     expect(auth.hasChanges.value).toBe(false)
   })

@@ -6,14 +6,30 @@
     >
       <template #icon><Connection /></template>
       <template #actions>
-        <el-button :icon="ArrowLeft" @click="backToList">返回列表</el-button>
+        <el-button :icon="ArrowLeft" :disabled="saving" @click="backToList">
+          {{ canRead ? '返回列表' : '返回' }}
+        </el-button>
       </template>
     </PageHeader>
 
-    <OidcRedirectUriNotice :uri="redirectUri" />
+    <OidcRedirectUriNotice v-if="redirectUri" :uri="redirectUri" />
 
-    <div v-loading="loading" class="min-h-[360px] space-y-6">
-      <template v-if="!loading">
+    <el-alert v-if="!allowed" type="warning" :closable="false" title="当前账号无权编辑此提供方" />
+    <UiCard v-else-if="createdProviderId">
+      <el-result icon="success" title="提供方已添加">
+        <template #extra>
+          <el-button v-if="canEditCreated" type="primary" @click="openCreated">
+            编辑提供方
+          </el-button>
+        </template>
+      </el-result>
+    </UiCard>
+
+    <div v-else v-loading="loading" class="min-h-[360px] space-y-6">
+      <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
+        <el-button @click="load">重试加载</el-button>
+      </el-alert>
+      <el-form v-if="ready" label-position="top" :model="form" :disabled="saving" class="space-y-6">
         <UiCard class="p-6">
           <div class="mb-5">
             <h2 class="m-0 text-lg font-semibold text-[var(--color-heading)]">连接配置</h2>
@@ -22,71 +38,69 @@
             </p>
           </div>
 
-          <el-form label-position="top" :model="form">
-            <div class="grid gap-x-4 md:grid-cols-2">
-              <el-form-item label="显示名称" required>
-                <el-input v-model="form.name" placeholder="例如 Microsoft" />
-              </el-form-item>
-              <el-form-item label="适配器" required>
-                <el-select v-model="form.adapter" class="w-full" @change="applyAdapterDefaults">
-                  <el-option label="通用 OIDC" value="generic_oidc" />
-                  <el-option label="Microsoft（启用正版能力）" value="microsoft" />
-                </el-select>
-              </el-form-item>
-            </div>
-
-            <el-form-item label="Issuer URL" required>
-              <el-input v-model="form.issuer_url" placeholder="https://issuer.example" />
+          <div class="grid gap-x-4 md:grid-cols-2">
+            <el-form-item label="显示名称" required>
+              <el-input v-model="form.name" placeholder="例如 Microsoft" />
             </el-form-item>
+            <el-form-item label="适配器" required>
+              <el-select v-model="form.adapter" class="w-full" @change="applyAdapterDefaults">
+                <el-option label="通用 OIDC" value="generic_oidc" />
+                <el-option label="Microsoft（启用正版能力）" value="microsoft" />
+              </el-select>
+            </el-form-item>
+          </div>
 
-            <el-alert
-              v-if="form.adapter === 'microsoft'"
-              class="mb-5"
-              type="info"
-              :closable="false"
-              show-icon
-              title="Microsoft 正版登录使用个人账户租户"
-              description="Entra 应用必须允许个人 Microsoft 账户；推荐的 Supported account types 是“任何组织目录中的帐户和个人 Microsoft 帐户”。"
+          <el-form-item label="Issuer URL" required>
+            <el-input v-model="form.issuer_url" placeholder="https://issuer.example" />
+          </el-form-item>
+
+          <el-alert
+            v-if="form.adapter === 'microsoft'"
+            class="mb-5"
+            type="info"
+            :closable="false"
+            show-icon
+            title="Microsoft 正版登录使用个人账户租户"
+            description="Entra 应用必须允许个人 Microsoft 账户；推荐的 Supported account types 是“任何组织目录中的帐户和个人 Microsoft 帐户”。"
+          />
+
+          <div class="grid gap-x-4 md:grid-cols-2">
+            <el-form-item label="Client ID" required>
+              <el-input v-model="form.client_id" />
+            </el-form-item>
+            <el-form-item
+              :label="providerId ? 'Client Secret（留空保持不变）' : 'Client Secret'"
+              :required="!providerId"
+            >
+              <el-input v-model="form.client_secret" type="password" show-password />
+            </el-form-item>
+          </div>
+
+          <el-form-item label="Scopes" required>
+            <el-input
+              v-model="form.scopes"
+              type="textarea"
+              :rows="3"
+              placeholder="openid profile email"
             />
-
-            <div class="grid gap-x-4 md:grid-cols-2">
-              <el-form-item label="Client ID" required>
-                <el-input v-model="form.client_id" />
-              </el-form-item>
-              <el-form-item
-                :label="providerId ? 'Client Secret（留空保持不变）' : 'Client Secret'"
-                :required="!providerId"
-              >
-                <el-input v-model="form.client_secret" type="password" show-password />
-              </el-form-item>
+            <div class="form-tip">
+              使用空格或换行分隔。Microsoft 适配器必须包含 XboxLive.signin 和 offline_access。
             </div>
+          </el-form-item>
 
-            <el-form-item label="Scopes" required>
-              <el-input
-                v-model="form.scopes"
-                type="textarea"
-                :rows="3"
-                placeholder="openid profile email"
-              />
-              <div class="form-tip">
-                使用空格或换行分隔。Microsoft 适配器必须包含 XboxLive.signin 和 offline_access。
-              </div>
+          <div class="grid gap-x-4 md:grid-cols-2">
+            <el-form-item label="图标 URL">
+              <el-input v-model="form.icon_url" placeholder="https://example.com/icon.svg" />
             </el-form-item>
-
-            <div class="grid gap-x-4 md:grid-cols-2">
-              <el-form-item label="图标 URL">
-                <el-input v-model="form.icon_url" placeholder="https://example.com/icon.svg" />
-              </el-form-item>
-              <el-form-item label="显示顺序">
-                <el-input-number
-                  v-model="form.display_order"
-                  class="!w-full"
-                  :min="-10000"
-                  :max="10000"
-                />
-              </el-form-item>
-            </div>
-          </el-form>
+            <el-form-item label="显示顺序">
+              <el-input-number
+                v-model="form.display_order"
+                class="!w-full"
+                :min="-10000"
+                :max="10000"
+              />
+            </el-form-item>
+          </div>
         </UiCard>
 
         <UiCard class="p-6">
@@ -135,117 +149,52 @@
 
         <UiCard class="p-5">
           <ActionBar>
-            <el-button :disabled="saving" @click="backToList">取消</el-button>
-            <el-button type="primary" :loading="saving" @click="saveProvider">
+            <DirtyTag :visible="hasChanges" :spaced="false" />
+            <el-button :disabled="saving" @click="cancel">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="saving"
+              :disabled="!hasChanges"
+              @click="saveProvider"
+            >
               {{ providerId ? '保存修改' : '添加提供方' }}
             </el-button>
           </ActionBar>
         </UiCard>
-      </template>
+      </el-form>
     </div>
   </PageContainer>
 </template>
 
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { ArrowLeft, Connection } from '@element-plus/icons-vue'
-import { useRoute, useRouter } from 'vue-router'
-import {
-  createIdentityProvider,
-  getAdminIdentityProvider,
-  updateIdentityProvider,
-} from '@/api/admin/identity-providers'
-import { getIdentityProviders } from '@/api/identity'
 import ActionBar from '@/components/common/ActionBar.vue'
+import DirtyTag from '@/components/common/DirtyTag.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import UiOptionCard from '@/components/ui/UiOptionCard.vue'
-import { getErrorMessage } from '@/utils/error'
-import {
-  applyIdentityProviderAdapterDefaults,
-  emptyIdentityProviderForm,
-  identityProviderPayload,
-  identityProviderValidationError,
-  type IdentityProviderFormState,
-} from './identityProviderFormState'
+import { useIdentityProviderForm } from './useIdentityProviderForm'
 import OidcRedirectUriNotice from './OidcRedirectUriNotice.vue'
 
-const route = useRoute()
-const router = useRouter()
-const providerId = computed(() => String(route.params.provider_id || ''))
-const loading = ref(true)
-const saving = ref(false)
-const redirectUri = ref('')
-const form = reactive<IdentityProviderFormState>(emptyIdentityProviderForm())
-
-onMounted(load)
-
-async function load() {
-  loading.value = true
-  try {
-    const publicProviders = await getIdentityProviders()
-    redirectUri.value = publicProviders.data.redirect_uri
-    if (!providerId.value) return
-    const response = await getAdminIdentityProvider(providerId.value)
-    const provider = response.data
-    Object.assign(form, {
-      name: provider.name,
-      issuer_url: provider.issuer_url,
-      client_id: provider.client_id,
-      client_secret: '',
-      scopes: provider.scopes.join(' '),
-      adapter: provider.adapter,
-      icon_url: provider.icon_url,
-      enabled: provider.enabled,
-      login_enabled: provider.login_enabled,
-      link_enabled: provider.link_enabled,
-      display_order: provider.display_order,
-    })
-  } catch (error) {
-    ElMessage.error(getErrorMessage(error, '加载提供方配置失败'))
-    await router.push({ name: 'admin-identity-providers' })
-  } finally {
-    loading.value = false
-  }
-}
-
-function applyAdapterDefaults() {
-  applyIdentityProviderAdapterDefaults(form)
-}
-
-function validateForm() {
-  const detail = identityProviderValidationError(form, !providerId.value)
-  if (!detail) return true
-  ElMessage.warning(detail)
-  return false
-}
-
-async function saveProvider() {
-  if (!validateForm()) return
-  saving.value = true
-  try {
-    if (providerId.value) {
-      await updateIdentityProvider(providerId.value, identityProviderPayload(form))
-      ElMessage.success('提供方已更新')
-      return
-    }
-    const response = await createIdentityProvider(identityProviderPayload(form))
-    ElMessage.success('提供方已添加')
-    form.client_secret = ''
-    await router.replace({
-      name: 'admin-identity-provider-edit',
-      params: { provider_id: response.data.id },
-    })
-  } catch (error) {
-    ElMessage.error(getErrorMessage(error, providerId.value ? '更新提供方失败' : '添加提供方失败'))
-  } finally {
-    saving.value = false
-  }
-}
-
-function backToList() {
-  void router.push({ name: 'admin-identity-providers' })
-}
+const {
+  providerId,
+  canRead,
+  allowed,
+  loading,
+  ready,
+  saving,
+  loadError,
+  redirectUri,
+  createdProviderId,
+  canEditCreated,
+  form,
+  hasChanges,
+  load,
+  applyAdapterDefaults,
+  saveProvider,
+  openCreated,
+  backToList,
+  cancel,
+} = useIdentityProviderForm()
 </script>

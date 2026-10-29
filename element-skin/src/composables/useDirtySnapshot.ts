@@ -34,5 +34,5 @@ export function useDirtySnapshot<T>(source: Ref<T>) {
     )
   }
 
-  return { hasChanges, hasFieldChanges, capture, reset }
+  return { baseline, hasChanges, hasFieldChanges, capture, reset }
 }

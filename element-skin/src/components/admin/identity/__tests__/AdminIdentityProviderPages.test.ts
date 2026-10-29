@@ -1,8 +1,9 @@
-import { createApp, h, nextTick, ref } from 'vue'
-import ElementPlus from 'element-plus'
+import { createApp, h, nextTick } from 'vue'
+import ElementPlus, { ElMessage } from 'element-plus'
 import { createMemoryHistory, createRouter, RouterView, type RouteRecordRaw } from 'vue-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AdminIdentityProvider, User } from '@/api/types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { User } from '@/api/types'
+import { editorPermissions, provider, redirectUri } from './fixtures/identityProvider'
 import { createPinia } from 'pinia'
 import { useSessionStore } from '@/stores/session'
 import AdminIdentityProviderForm from '../AdminIdentityProviderForm.vue'
@@ -26,30 +27,17 @@ vi.mock('@/api/admin/identity-providers', () => adminApiMocks)
 vi.mock('@/api/identity', () => identityApiMocks)
 vi.mock('@/api/oauth', () => oauthApiMocks)
 
-const redirectUri = 'https://skin.example/api/v2/auth/oidc/callback'
-const provider: AdminIdentityProvider = {
-  id: 'provider-1',
-  name: 'Microsoft',
-  adapter: 'microsoft',
-  icon_url: '',
-  login_enabled: true,
-  link_enabled: true,
-  issuer_url: 'https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0',
-  authorization_endpoint: 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',
-  token_endpoint: 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token',
-  userinfo_endpoint: 'https://graph.microsoft.com/oidc/userinfo',
-  jwks_uri: 'https://login.microsoftonline.com/consumers/discovery/v2.0/keys',
-  client_id: 'client-id',
-  has_client_secret: true,
-  scopes: ['openid', 'profile', 'email', 'XboxLive.signin', 'offline_access'],
-  enabled: true,
-  display_order: 1,
-  created_at: 1000,
-  updated_at: 1000,
-}
+const cleanup: Array<() => void> = []
+afterEach(() =>
+  cleanup
+    .splice(0)
+    .reverse()
+    .forEach((dispose) => dispose()),
+)
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }))
   adminApiMocks.getAdminIdentityProviders.mockResolvedValue({
     data: { items: [provider], redirect_uri: redirectUri },
   })
@@ -153,8 +141,64 @@ describe('OIDC identity provider pages', () => {
       link_enabled: true,
       display_order: 0,
     })
-    expect(mounted.router.currentRoute.value.name).toBe('admin-identity-provider-edit')
+    expect(mounted.router.currentRoute.value.name).toBe('admin-identity-provider-create')
+    expect(mounted.root.textContent).toContain('提供方已添加')
+    expect(mounted.root.querySelector('form')).toBeNull()
+    expect(adminApiMocks.getAdminIdentityProvider).not.toHaveBeenCalled()
     mounted.unmount()
+  })
+
+  it('disables fields, option switches and exit buttons while saving', async () => {
+    let finish!: (value: { data: typeof provider }) => void
+    adminApiMocks.updateIdentityProvider.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const mounted = await mountPage(
+      `/admin/identity-providers/${provider.id}/edit`,
+      providerRoutes(),
+      editorPermissions,
+    )
+    await flushUI()
+    expect(findButton(mounted.root, '保存修改').disabled).toBe(true)
+    expect(mounted.root.textContent).not.toContain('未保存')
+    setInputValue(inputForLabel(mounted.root, '显示名称'), 'Changed')
+    setInputValue(inputForLabel(mounted.root, 'Client Secret'), 'replacement-secret')
+    await nextTick()
+    expect(mounted.root.textContent).toContain('未保存')
+    findButton(mounted.root, '保存修改').click()
+    await nextTick()
+    expect(inputForLabel(mounted.root, '显示名称').disabled).toBe(true)
+    expect(inputForLabel(mounted.root, 'Client Secret').disabled).toBe(true)
+    expect(mounted.root.querySelector('.el-select .el-select__wrapper.is-disabled')).not.toBeNull()
+    expect(mounted.root.querySelectorAll('.el-switch.is-disabled')).toHaveLength(3)
+    expect(findButton(mounted.root, '返回列表').disabled).toBe(true)
+    expect(findButton(mounted.root, '取消').disabled).toBe(true)
+    findButton(mounted.root, '取消').click()
+    expect(mounted.router.currentRoute.value.params.provider_id).toBe(provider.id)
+    finish({ data: { ...provider, name: 'Changed' } })
+    await flushUI()
+    expect(inputForLabel(mounted.root, 'Client Secret').value).toBe('')
+    expect(inputForLabel(mounted.root, '显示名称').disabled).toBe(false)
+    expect(findButton(mounted.root, '保存修改').disabled).toBe(true)
+    await vi.waitFor(() => expect(mounted.root.textContent).not.toContain('未保存'))
+  })
+
+  it('shows retry instead of empty editable fields after a failed initial read', async () => {
+    adminApiMocks.getAdminIdentityProvider.mockRejectedValueOnce(new Error('read failed'))
+    const mounted = await mountPage(
+      `/admin/identity-providers/${provider.id}/edit`,
+      providerRoutes(),
+      editorPermissions,
+    )
+    await flushUI()
+    expect(mounted.root.textContent).toContain('read failed')
+    expect(mounted.root.querySelector('form')).toBeNull()
+    findButton(mounted.root, '重试加载').click()
+    await flushUI()
+    expect(inputForLabel(mounted.root, '显示名称').value).toBe(provider.name)
+    expect(mounted.root.textContent).not.toContain('read failed')
   })
 })
 
@@ -195,13 +239,18 @@ async function mountPage(path: string, routes: RouteRecordRaw[], permissions: st
   await router.push(path)
   await router.isReady()
   app.mount(host)
+  let mounted = true
+  const unmount = () => {
+    if (!mounted) return
+    mounted = false
+    app.unmount()
+    host.remove()
+  }
+  cleanup.push(unmount)
   return {
     root: host,
     router,
-    unmount: () => {
-      app.unmount()
-      host.remove()
-    },
+    unmount,
   }
 }
 
