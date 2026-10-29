@@ -18,7 +18,6 @@ export interface NavLink {
   type?: 'item' | 'group'
   path?: string
   index?: string
-  trigger?: 'hover' | 'click'
   title?: string
   icon?: Component
   children?: NavLink[]
@@ -75,27 +74,6 @@ const adminNavLinks: NavLink[] = [
 
 export function canAccessAdmin(userPermissions: string[]) {
   return hasAnyAdminPagePermission(userPermissions)
-}
-
-export function buildDefaultOpeneds(path: string) {
-  const opened: string[] = []
-  if (['/admin/users', '/admin/roles', '/admin/textures'].some((item) => path.startsWith(item))) {
-    opened.push('admin-content-group')
-  }
-  if (
-    [
-      '/admin/email',
-      '/admin/notices',
-      '/admin/oauth-apps',
-      '/admin/identity-providers',
-      '/admin/mojang',
-      '/admin/homepage-media',
-      '/admin/easter-eggs',
-    ].some((item) => path.startsWith(item))
-  ) {
-    opened.push('admin-config-group')
-  }
-  return opened
 }
 
 export function buildNavLinks(input: {
@@ -221,7 +199,6 @@ function buildAdminNavItems(userPermissions: string[]): NavLink[] {
             type: 'group' as const,
             index: 'admin-content-group',
             title: '用户与内容',
-            trigger: 'click' as const,
             children: contentChildren,
           },
         ]
@@ -233,7 +210,6 @@ function buildAdminNavItems(userPermissions: string[]): NavLink[] {
             type: 'group' as const,
             index: 'admin-config-group',
             title: '更多设置',
-            trigger: 'click' as const,
             children: configChildren,
           },
         ]

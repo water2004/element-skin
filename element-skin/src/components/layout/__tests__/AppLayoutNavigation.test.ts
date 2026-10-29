@@ -500,7 +500,6 @@ async function mountLayout(
     canAccessAdmin: ref(false),
     canAccessNotifications: ref(session.canAccessNotifications ?? false),
     accountLinks: ref<AccountLink[]>([]),
-    defaultOpeneds: ref([]),
     navLinks: ref([{ title: 'Home', path: '/' }]),
     drawerLinks: ref([]),
     activeRoute: computed(() => router.currentRoute.value.path),
@@ -510,6 +509,7 @@ async function mountLayout(
     accountRoleLabel: ref('用户'),
     accountName: ref('Account'),
     go: vi.fn(),
+    handleDrawerSelect: vi.fn(),
     logout: vi.fn(),
     shouldShowNotificationBadge: (item: { path?: string }) =>
       unread.value && item.path === '/notifications',

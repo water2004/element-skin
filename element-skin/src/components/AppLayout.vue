@@ -26,44 +26,12 @@
             :class="{ 'is-hidden': !showDesktopNav }"
             :aria-hidden="!showDesktopNav"
           >
-            <el-menu
-              mode="horizontal"
-              :default-active="activeRoute"
-              router
-              :ellipsis="false"
-              :default-openeds="defaultOpeneds"
-            >
-              <template v-for="(item, index) in navLinks" :key="item.path || item.index">
-                <el-sub-menu
-                  v-if="item.type === 'group'"
-                  :index="item.index"
-                  :trigger="item.trigger"
-                  :class="['nav-menu-entry', 'nav-priority-' + (index + 1)]"
-                >
-                  <template #title>
-                    <span>{{ item.title }}</span>
-                  </template>
-                  <el-menu-item
-                    v-for="child in item.children"
-                    :key="child.path"
-                    :index="child.path"
-                  >
-                    <el-icon v-if="child.icon"><component :is="child.icon" /></el-icon>
-                    <span>{{ child.title }}</span>
-                    <span v-if="shouldShowNotificationBadge(child)" class="notification-nav-dot" />
-                  </el-menu-item>
-                </el-sub-menu>
-                <el-menu-item
-                  v-else
-                  :index="item.path"
-                  :class="['nav-menu-entry', 'nav-priority-' + (index + 1)]"
-                >
-                  <el-icon v-if="item.icon"><component :is="item.icon" /></el-icon>
-                  <span>{{ item.title }}</span>
-                  <span v-if="shouldShowNotificationBadge(item)" class="notification-nav-dot" />
-                </el-menu-item>
-              </template>
-            </el-menu>
+            <DesktopNavigation
+              :links="navLinks"
+              :active-route="activeRoute"
+              :visible="showDesktopNav"
+              :show-notification-badge="shouldShowNotificationBadge"
+            />
           </div>
 
           <div ref="headerActionsRef" class="header-actions" :aria-busy="!authReady">
@@ -115,7 +83,12 @@
 
     <!-- Mobile Drawer -->
     <el-drawer v-model="drawer" title="导航菜单" direction="ltr" size="280px" class="mobile-drawer">
-      <el-menu :default-active="activeRoute" router @select="drawer = false" class="drawer-menu">
+      <el-menu
+        :default-active="activeRoute"
+        router
+        @select="handleDrawerSelect"
+        class="drawer-menu"
+      >
         <template v-for="(item, index) in drawerLinks" :key="item.index || item.path || index">
           <el-divider v-if="item.isDivider" class="nav-divider" />
           <template v-else-if="item.type === 'group' && item.collapsible === false">
@@ -169,6 +142,7 @@ import { Bell, Menu as MenuIcon, Moon, Sunny } from '@element-plus/icons-vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import AppFooter from '@/components/layout/AppFooter.vue'
 import AccountMenu from '@/components/layout/AccountMenu.vue'
+import DesktopNavigation from '@/components/layout/DesktopNavigation.vue'
 import { useAppLayoutState } from '@/components/layout/useAppLayoutState'
 
 const {
@@ -191,7 +165,6 @@ const {
   canAccessAdmin,
   canAccessNotifications,
   accountLinks,
-  defaultOpeneds,
   navLinks,
   drawerLinks,
   activeRoute,
@@ -201,6 +174,7 @@ const {
   accountRoleLabel,
   accountName,
   go,
+  handleDrawerSelect,
   logout,
   shouldShowNotificationBadge,
 } = useAppLayoutState()
@@ -462,6 +436,7 @@ onUnmounted(() => {
 .desktop-nav :deep(.el-sub-menu__title:hover) {
   color: var(--el-color-primary);
 }
+.desktop-nav :deep(.notification-nav-dot),
 .notification-nav-dot,
 .notification-toggle.has-unread::after {
   width: 8px;
@@ -472,6 +447,7 @@ onUnmounted(() => {
   box-shadow: 0 0 0 2px var(--color-header-background);
   flex-shrink: 0;
 }
+.is-home-layout .desktop-nav :deep(.notification-nav-dot),
 .is-home-layout .notification-nav-dot,
 .is-home-layout .notification-toggle.has-unread::after {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);

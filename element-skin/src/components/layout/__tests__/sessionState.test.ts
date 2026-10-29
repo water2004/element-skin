@@ -13,6 +13,7 @@ vi.mock('@/api/me', () => ({ getMe: mocks.getMe }))
 vi.mock('@/api/auth', () => ({ siteLogout: mocks.siteLogout }))
 vi.mock('@/api/notices', () => ({ getNotices: mocks.getNotices }))
 vi.mock('@/api/public', () => ({ getPublicSettings: vi.fn(async () => ({ data: {} })) }))
+vi.mock('element-plus', () => ({ ElMessage: { error: vi.fn() } }))
 vi.mock('@/composables/useAvatar', () => ({
   useAvatar: () => ({ currentAvatarImg: '', initializeAvatar: mocks.initializeAvatar }),
 }))

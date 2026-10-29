@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getPublicSettings } from '@/api/public'
 import { siteLogout } from '@/api/auth'
 import { useSessionStore } from '@/stores/session'
@@ -11,7 +12,6 @@ import { appStorage } from '@/storage'
 import { canAccessSitePath } from '@/permissions/sitePages'
 import {
   buildAccountLinks,
-  buildDefaultOpeneds,
   buildDrawerLinks,
   buildNavLinks,
   canAccessAdmin as canAccessAdminPanel,
@@ -59,7 +59,6 @@ export function useAppLayoutState() {
     () => isLogged.value && canAccessSitePath('/notifications', userPermissions.value),
   )
   const accountLinks = computed(() => buildAccountLinks(userPermissions.value))
-  const defaultOpeneds = computed(() => buildDefaultOpeneds(route.path))
   const navLinks = computed<NavLink[]>(() =>
     buildNavLinks({
       path: route.path,
@@ -108,10 +107,36 @@ export function useAppLayoutState() {
     unreadRefreshTimer = null
   }
 
-  function go(path: string) {
-    void push(path)
-    drawer.value = false
+  async function finishNavigation(result: ReturnType<typeof push>) {
+    try {
+      const failure = await result
+      if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+        drawer.value = false
+      }
+    } catch {
+      ElMessage.error('页面跳转失败，请重试')
+    }
   }
+
+  function go(path: string) {
+    void finishNavigation(push(path))
+  }
+
+  function handleDrawerSelect(
+    _index: string,
+    _indexPath: string[],
+    _item: unknown,
+    result?: ReturnType<typeof push>,
+  ) {
+    if (result) void finishNavigation(result)
+  }
+
+  watch(
+    () => route.fullPath,
+    () => {
+      drawer.value = false
+    },
+  )
 
   function clearSessionState() {
     sessionStore.clearSession()
@@ -205,7 +230,6 @@ export function useAppLayoutState() {
     canAccessAdmin,
     canAccessNotifications,
     accountLinks,
-    defaultOpeneds,
     navLinks,
     drawerLinks,
     activeRoute,
@@ -215,6 +239,7 @@ export function useAppLayoutState() {
     accountRoleLabel,
     accountName,
     go,
+    handleDrawerSelect,
     logout,
     clearSessionState,
     shouldShowNotificationBadge,
