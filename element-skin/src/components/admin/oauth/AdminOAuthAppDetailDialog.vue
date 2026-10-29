@@ -1,5 +1,5 @@
 <template>
-  <UiDialog v-model="visible" destroy-on-close align-center variant="wide-form">
+  <UiDialog v-model="visible" :busy="reviewing" destroy-on-close align-center variant="wide-form">
     <div v-loading="loading" class="min-h-[320px] p-6">
       <div v-if="app">
         <div class="mb-5 flex flex-wrap items-start justify-between gap-4">

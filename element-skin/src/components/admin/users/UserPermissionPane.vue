@@ -10,6 +10,7 @@
             size="small"
             type="danger"
             plain
+            :disabled="disabled"
             :icon="Switch"
             @click="emit('transfer-protected-subject')"
           >
@@ -23,7 +24,7 @@
             v-for="role in editor.assignedRoleLabels.value"
             :key="role.id"
             :type="role.protected ? 'danger' : 'info'"
-            :closable="editor.roleTagClosable(role)"
+            :closable="!disabled && editor.roleTagClosable(role)"
             disable-transitions
             @close="emit('revoke-role', role.id)"
           >
@@ -36,6 +37,7 @@
         <div class="flex flex-col gap-2 md:flex-row">
           <el-select
             v-model="editor.selectedRoleId.value"
+            :disabled="disabled"
             class="md:w-72"
             placeholder="选择要授予的角色"
             filterable
@@ -57,7 +59,7 @@
           <el-button
             type="primary"
             :icon="Plus"
-            :disabled="!editor.selectedRoleId.value || !editor.canGrantPermission.value"
+            :disabled="disabled || !editor.selectedRoleId.value || !editor.canGrantPermission.value"
             @click="grantSelectedRole"
           >
             添加角色
@@ -149,7 +151,12 @@
                       :title="item.code"
                       :badge-label="item.effect === 'allow' ? '允许' : '拒绝'"
                       :badge-tone="item.effect"
-                      removable
+                      :removable="
+                        !disabled &&
+                        (item.effect === 'allow'
+                          ? editor.canRevokePermission.value
+                          : editor.canGrantPermission.value)
+                      "
                       @remove="emit('clear-permission', item.code)"
                     />
                   </span>
@@ -162,6 +169,7 @@
         <div class="grid gap-2 pt-1 md:grid-cols-[minmax(0,1fr)_120px_auto]">
           <el-select
             v-model="editor.selectedPermissionCode.value"
+            :disabled="disabled"
             placeholder="选择要覆盖的权限"
             filterable
             clearable
@@ -181,14 +189,14 @@
               </div>
             </el-option>
           </el-select>
-          <el-select v-model="editor.selectedPermissionEffect.value">
+          <el-select v-model="editor.selectedPermissionEffect.value" :disabled="disabled">
             <el-option label="允许" value="allow" :disabled="!editor.canGrantPermission.value" />
             <el-option label="拒绝" value="deny" :disabled="!editor.canRevokePermission.value" />
           </el-select>
           <el-button
             type="primary"
             :icon="Plus"
-            :disabled="!editor.canAddSelectedPermission.value"
+            :disabled="disabled || !editor.canAddSelectedPermission.value"
             @click="setSelectedPermission"
           >
             添加覆盖
@@ -201,12 +209,14 @@
 
 <script setup lang="ts">
 import { Plus, Switch } from '@element-plus/icons-vue'
+import { watch } from 'vue'
 import PermissionToneTag from '@/components/permissions/PermissionToneTag.vue'
 import { useUserPermissionEditor } from '@/components/admin/users/useUserPermissionEditor'
 import type { PermissionOverrideEffect, User, UserPermissionsResponse } from '@/api/types'
 
 const props = defineProps<{
   user: User
+  disabled?: boolean
   visible: boolean
   isSelf: boolean
   permissionState: UserPermissionsResponse | null
@@ -233,12 +243,28 @@ const editor = useUserPermissionEditor({
 })
 
 function grantSelectedRole() {
-  const roleId = editor.consumeSelectedRole()
+  if (props.disabled) return
+  const roleId = editor.selectedRoleId.value
   if (roleId) emit('grant-role', roleId)
 }
 
 function setSelectedPermission() {
-  const selected = editor.consumeSelectedPermission()
-  if (selected) emit('set-permission', selected.code, selected.effect)
+  if (props.disabled) return
+  if (editor.canAddSelectedPermission.value)
+    emit(
+      'set-permission',
+      editor.selectedPermissionCode.value,
+      editor.selectedPermissionEffect.value,
+    )
 }
+watch(
+  () => props.permissionState,
+  (state) => {
+    if (state?.roles.includes(editor.selectedRoleId.value)) editor.selectedRoleId.value = ''
+    if (
+      state?.overrides.some((item) => item.permission_code === editor.selectedPermissionCode.value)
+    )
+      editor.selectedPermissionCode.value = ''
+  },
+)
 </script>

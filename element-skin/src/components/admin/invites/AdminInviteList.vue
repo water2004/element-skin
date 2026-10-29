@@ -69,13 +69,7 @@
     </UiCard>
 
     <!-- Create Invite Dialog -->
-    <UiDialog
-      v-model="inviteDialogVisible"
-      title="创建新邀请码"
-      :busy="creating"
-      :dirty="hasChanges"
-      @closed="resetInviteForm"
-    >
+    <UiDialog v-model="inviteDialogVisible" title="创建新邀请码" :busy="creating">
       <div class="p-6">
         <el-form label-position="top" :disabled="creating">
           <el-form-item label="生成模式">
@@ -145,7 +139,7 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, ref, onMounted } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Plus, Delete, Ticket } from '@element-plus/icons-vue'
 import CursorPager from '@/components/common/CursorPager.vue'
@@ -157,7 +151,6 @@ import UiCard from '@/components/ui/UiCard.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import { getErrorMessage } from '@/utils/error'
-import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
 
 const invites = ref<Invite[]>([])
 const pagination = useCursorPagination<Invite>(20)
@@ -170,16 +163,14 @@ const creating = ref(false)
 const inviteUsesMode = ref('limited')
 const inviteUses = ref(1)
 const inviteNote = ref('')
-const { hasChanges, capture } = useDirtySnapshot(
-  computed(() => ({
-    mode: inviteMode.value,
-    code: customInviteCode.value,
-    preview: previewInviteCode.value,
-    usesMode: inviteUsesMode.value,
-    uses: inviteUses.value,
-    note: inviteNote.value,
-  })),
+watch(
+  inviteDialogVisible,
+  (visible) => {
+    if (!visible) resetInviteForm()
+  },
+  { flush: 'sync' },
 )
+onBeforeUnmount(resetInviteForm)
 
 function formatDate(ts: number | undefined) {
   return ts
@@ -251,7 +242,6 @@ function showInviteDialog() {
   if (creating.value) return
   resetInviteForm()
   refreshPreview()
-  capture()
   inviteDialogVisible.value = true
 }
 

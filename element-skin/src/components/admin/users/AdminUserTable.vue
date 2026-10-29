@@ -38,7 +38,9 @@
     </el-table-column>
     <el-table-column label="管理操作" width="120" align="center">
       <template #default="{ row }">
-        <el-button size="small" type="primary" @click="emit('manage', row)">管理</el-button>
+        <el-button size="small" type="primary" :disabled="disabled" @click="emit('manage', row)"
+          >管理</el-button
+        >
       </template>
     </el-table-column>
   </el-table>
@@ -51,6 +53,7 @@ import { hasUserRole, isUserBanned, userAvatarInitial } from './userListDisplay'
 defineProps<{
   users: User[]
   loading: boolean
+  disabled: boolean
   userAvatars: Record<string, string>
 }>()
 

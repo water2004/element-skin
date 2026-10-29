@@ -772,11 +772,8 @@ describe('independent and sensitive form lifecycles', () => {
     await nextTick()
     clickMask()
     await settle()
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(state.open).toBe(true)
-    expect(state.password).toBe(resetPasswords.password)
-    button(dialog(), '取消').click()
-    await settle()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(state.open).toBe(false)
     expect(state.password).toBe('')
     expect(state.confirmation).toBe('')
     state.open = true

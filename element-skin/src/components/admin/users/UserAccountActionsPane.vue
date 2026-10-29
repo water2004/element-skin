@@ -10,17 +10,17 @@
         </div>
       </div>
       <el-button
-        v-if="!isBanned"
+        v-if="!isBanned && currentPermissions.includes('account.ban.any')"
         type="warning"
-        :disabled="protectedActionDisabled"
+        :disabled="disabled || protectedActionDisabled"
         @click="$emit('show-ban')"
       >
         执行封禁
       </el-button>
       <el-button
-        v-else
+        v-else-if="isBanned && currentPermissions.includes('account.unban.any')"
         type="success"
-        :disabled="protectedActionDisabled"
+        :disabled="disabled || protectedActionDisabled"
         @click="$emit('unban', user)"
         >解除封禁</el-button
       >
@@ -32,7 +32,11 @@
         <div class="font-semibold text-[var(--color-heading)]">强制重置密码</div>
         <div class="mt-1 text-sm text-[var(--color-text-light)]">手动为该用户设置新密码。</div>
       </div>
-      <el-button :disabled="protectedMutationDisabled" @click="$emit('show-reset-password')">
+      <el-button
+        v-if="currentPermissions.includes('account.update.any')"
+        :disabled="disabled || protectedMutationDisabled"
+        @click="$emit('show-reset-password')"
+      >
         重置密码
       </el-button>
     </div>
@@ -45,7 +49,8 @@
       </div>
       <el-button
         type="danger"
-        :disabled="protectedActionDisabled"
+        v-if="currentPermissions.includes('account.delete.any')"
+        :disabled="disabled || protectedActionDisabled"
         @click="$emit('delete-user', user)"
       >
         删除用户
@@ -60,6 +65,7 @@ import type { User, UserPermissionsResponse } from '@/api/types'
 
 const props = defineProps<{
   user: User
+  disabled: boolean
   isBanned: boolean
   isSelf: boolean
   permissionState: UserPermissionsResponse | null

@@ -1,13 +1,6 @@
 <template>
-  <UiDialog
-    v-model="visible"
-    title="重置用户密码"
-    align-center
-    :busy="resetting"
-    :dirty="!!newPassword || !!confirmPassword"
-    @closed="clearPasswords"
-  >
-    <el-form label-position="top" :disabled="resetting">
+  <UiDialog v-model="visible" title="重置用户密码" align-center :busy="resetting">
+    <el-form label-position="top" :disabled="resetting" @submit.prevent>
       <el-form-item label="新密码">
         <el-input v-model="newPassword" type="password" placeholder="请输入新密码" show-password />
       </el-form-item>
@@ -24,7 +17,7 @@
 
 <script setup lang="ts">
 import UiDialog from '@/components/ui/UiDialog.vue'
-import { onBeforeUnmount } from 'vue'
+import { onBeforeUnmount, watch } from 'vue'
 
 const visible = defineModel<boolean>('visible', { required: true })
 const newPassword = defineModel<string>('newPassword', { required: true })
@@ -43,4 +36,11 @@ function clearPasswords() {
   confirmPassword.value = ''
 }
 onBeforeUnmount(clearPasswords)
+watch(
+  visible,
+  (open) => {
+    if (!open) clearPasswords()
+  },
+  { flush: 'sync' },
+)
 </script>

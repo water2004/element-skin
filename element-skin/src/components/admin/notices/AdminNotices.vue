@@ -112,8 +112,9 @@
       </div>
     </UiCard>
 
-    <NoticeContentDialog
-      v-model="contentDialogVisible"
+    <NoticeEditorDialog
+      v-model="editorVisible"
+      :step="editorStep"
       :create-mode="createMode"
       :form="form"
       :preview-html="previewHtml"
@@ -121,16 +122,6 @@
       :saving="saving"
       @update:form="replaceForm"
       @continue="continueToSettings"
-      @closed="handleEditorClosed"
-    />
-
-    <NoticeSettingsDialog
-      v-model="settingsDialogVisible"
-      :create-mode="createMode"
-      :saving="saving"
-      :form="form"
-      :dirty="hasChanges"
-      @update:form="replaceForm"
       @back="backToContent"
       @save="saveNotice"
       @closed="handleEditorClosed"
@@ -147,8 +138,7 @@ import { Bell, Delete, Edit, Plus, Refresh, Setting } from '@element-plus/icons-
 import CursorPager from '@/components/common/CursorPager.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import UiCard from '@/components/ui/UiCard.vue'
-import NoticeContentDialog from '@/components/admin/notices/NoticeContentDialog.vue'
-import NoticeSettingsDialog from '@/components/admin/notices/NoticeSettingsDialog.vue'
+import NoticeEditorDialog from '@/components/admin/notices/NoticeEditorDialog.vue'
 import {
   createAdminNotice,
   deleteAdminNotice,
@@ -176,8 +166,8 @@ const notices = ref<Notice[]>([])
 const status = ref<NoticeStatus>('all')
 const pagination = useCursorPagination<Notice>(20)
 const limit = pagination.limit
-const contentDialogVisible = ref(false)
-const settingsDialogVisible = ref(false)
+const editorVisible = ref(false)
+const editorStep = ref<'content' | 'settings'>('content')
 const saving = ref(false)
 const editingNotice = ref<Notice | null>(null)
 const createMode = ref(false)
@@ -218,7 +208,8 @@ function openCreateDialog() {
   createMode.value = true
   resetForm()
   capture()
-  contentDialogVisible.value = true
+  editorStep.value = 'content'
+  editorVisible.value = true
 }
 
 function fillForm(notice: Notice) {
@@ -229,7 +220,7 @@ function fillForm(notice: Notice) {
 }
 
 function handleEditorClosed() {
-  if (contentDialogVisible.value || settingsDialogVisible.value) return
+  if (editorVisible.value) return
   resetForm()
   resetSnapshot()
   editingNotice.value = null
@@ -237,12 +228,14 @@ function handleEditorClosed() {
 
 function openEditDialog(notice: Notice) {
   fillForm(notice)
-  contentDialogVisible.value = true
+  editorStep.value = 'content'
+  editorVisible.value = true
 }
 
 function openSettingsDialog(notice: Notice) {
   fillForm(notice)
-  settingsDialogVisible.value = true
+  editorStep.value = 'settings'
+  editorVisible.value = true
 }
 
 function validateContent() {
@@ -264,22 +257,19 @@ function continueToSettings() {
     ElMessage.warning(error)
     return
   }
-  contentDialogVisible.value = false
-  settingsDialogVisible.value = true
+  editorStep.value = 'settings'
 }
 
 function backToContent() {
   if (saving.value) return
-  settingsDialogVisible.value = false
-  contentDialogVisible.value = true
+  editorStep.value = 'content'
 }
 
 async function saveNotice() {
   if (saving.value) return
   const contentError = validateContent()
   if (contentError) {
-    settingsDialogVisible.value = false
-    contentDialogVisible.value = true
+    editorStep.value = 'content'
     ElMessage.warning(contentError)
     return
   }
@@ -297,7 +287,7 @@ async function saveNotice() {
       await patchAdminNotice(editingNotice.value!.id, normalizedForm())
       ElMessage.success('已保存')
     }
-    settingsDialogVisible.value = false
+    editorVisible.value = false
     await refreshFirstPage()
   } catch (e: unknown) {
     ElMessage.error(getErrorMessage(e, createMode.value ? '创建失败' : '保存失败'))

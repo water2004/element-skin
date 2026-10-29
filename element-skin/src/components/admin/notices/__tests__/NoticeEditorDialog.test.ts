@@ -1,9 +1,9 @@
-import { createApp, h, nextTick, reactive } from 'vue'
+import { createApp, h, nextTick, reactive, ref } from 'vue'
 import ElementPlus from 'element-plus'
 import { it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { parse, compileStyle } from '@vue/compiler-sfc'
-import NoticeContentDialog from '../NoticeContentDialog.vue'
+import NoticeEditorDialog from '../NoticeEditorDialog.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import { expectedNoticeDraft } from '../../../common/__tests__/fixtures/dialogFlows'
 import { renderMarkdown } from '@/utils/markdown'
@@ -17,11 +17,13 @@ it('bounds long notice previews inside their own scroll region without constrain
     display_mode: 'detail' as const,
     content_markdown: noticePreviewContent.short,
   })
+  const step = ref<'content' | 'settings'>('content')
   const app = createApp({
     render: () =>
       h('div', [
-        h(NoticeContentDialog, {
+        h(NoticeEditorDialog, {
           modelValue: true,
+          step: step.value,
           createMode: true,
           form,
           previewHtml: renderMarkdown(form.content_markdown),
@@ -32,26 +34,28 @@ it('bounds long notice previews inside their own scroll region without constrain
       ]),
   })
   app.use(ElementPlus)
-  const filename = 'src/components/admin/notices/NoticeContentDialog.vue'
-  const { descriptor } = parse(readFileSync(filename, 'utf8'))
   const style = document.createElement('style')
-  style.textContent = descriptor.styles
-    .map(
-      (block) =>
-        compileStyle({
-          source: block.content,
-          id: 'data-v-notice-test',
-          filename,
-          scoped: block.scoped,
-        }).code,
-    )
+  style.textContent = ['NoticeEditorDialog.vue', 'NoticeContentForm.vue']
+    .flatMap((file) => {
+      const filename = `src/components/admin/notices/${file}`
+      const { descriptor } = parse(readFileSync(filename, 'utf8'))
+      return descriptor.styles.map(
+        (block) =>
+          compileStyle({
+            source: block.content,
+            id: 'data-v-notice-test',
+            filename,
+            scoped: block.scoped,
+          }).code,
+      )
+    })
     .join('\n')
   document.head.append(style)
   const desktopStyle = document.createElement('style')
   try {
     app.mount(host)
     await nextTick()
-    const dialog = document.querySelector('.notice-content-dialog')!
+    const dialog = document.querySelector('.notice-editor-dialog')!
     expect(host.contains(dialog)).toBe(false)
     expect(getComputedStyle(dialog).display).toBe('flex')
     expect(getComputedStyle(dialog).flexDirection).toBe('column')
@@ -100,7 +104,17 @@ it('bounds long notice previews inside their own scroll region without constrain
     expect(getComputedStyle(preview).contain).toBe('size')
     expect(getComputedStyle(preview).alignSelf).toBe('stretch')
     expect(getComputedStyle(scrollRegion).overflow).toBe('auto')
-    const other = document.querySelector('.ui-dialog:not(.notice-content-dialog)')!
+    step.value = 'settings'
+    await nextTick()
+    expect(document.querySelector('.notice-editor-dialog')).toBe(dialog)
+    expect(dialog.classList.contains('is-align-center')).toBe(true)
+    expect(dialog.querySelector('.el-dialog__header')).toBe(header)
+    expect(dialog.querySelector('.el-dialog__footer')).toBe(footer)
+    expect(dialog.querySelector('.el-dialog__header')?.textContent).toContain('发布设置')
+    expect(getComputedStyle(dialog).display).toBe('flex')
+    expect(getComputedStyle(dialog.querySelector('.el-dialog__body')!).overflowY).toBe('auto')
+    expect(dialog.querySelector('.el-dialog__footer')?.textContent).toContain('返回编辑')
+    const other = document.querySelector('.ui-dialog:not(.notice-editor-dialog)')!
     expect(getComputedStyle(other).display).toBe('block')
     expect(getComputedStyle(other.querySelector('.el-dialog__body')!).overflowY).toBe('visible')
   } finally {

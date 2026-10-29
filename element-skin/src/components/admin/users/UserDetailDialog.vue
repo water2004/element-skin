@@ -1,6 +1,14 @@
 <template>
-  <UiDialog v-model="visible" destroy-on-close align-center variant="wide-form">
-    <div v-if="user" class="p-6">
+  <UiDialog v-model="visible" :busy="busy" destroy-on-close align-center variant="wide-form">
+    <div v-if="!user" v-loading="loading" class="min-h-40" />
+    <div v-else v-loading="loading" class="p-6">
+      <el-alert
+        v-if="permissionsError"
+        :title="permissionsError"
+        type="warning"
+        :closable="false"
+        class="mb-4"
+      />
       <UserDetailHeader
         :user="user"
         :user-avatars="userAvatars"
@@ -30,6 +38,7 @@
             :is-self="isSelf"
             :permission-state="permissionState"
             :permissions-loading="permissionsLoading"
+            :disabled="busy || !!permissionsError"
             :current-permissions="currentPermissions"
             :current-user-protected="currentUserProtected"
             @grant-role="(roleId) => $emit('grant-role', roleId)"
@@ -44,6 +53,7 @@
 
         <el-tab-pane label="账号操作">
           <UserAccountActionsPane
+            :disabled="busy || !!permissionsError"
             :user="user"
             :is-banned="isBanned"
             :is-self="isSelf"
@@ -73,6 +83,8 @@ const visible = defineModel<boolean>('visible', { required: true })
 
 defineProps<{
   user: User | null
+  busy: boolean
+  loading: boolean
   profiles: Profile[]
   userAvatars: Record<string, string>
   profilesLoading: boolean
@@ -84,6 +96,7 @@ defineProps<{
   isSelf: boolean
   permissionState: UserPermissionsResponse | null
   permissionsLoading: boolean
+  permissionsError: string
   currentPermissions: string[]
   currentUserProtected: boolean
 }>()

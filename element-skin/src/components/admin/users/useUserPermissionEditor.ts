@@ -179,23 +179,6 @@ export function useUserPermissionEditor(input: UserPermissionEditorInput) {
     return !canGrantPermission.value && !canRevokePermission.value
   }
 
-  function consumeSelectedRole() {
-    if (!selectedRoleId.value) return ''
-    const roleId = selectedRoleId.value
-    selectedRoleId.value = ''
-    return roleId
-  }
-
-  function consumeSelectedPermission() {
-    if (!selectedPermissionCode.value || !canAddSelectedPermission.value) return null
-    const payload = {
-      code: selectedPermissionCode.value,
-      effect: selectedPermissionEffect.value,
-    }
-    selectedPermissionCode.value = ''
-    return payload
-  }
-
   return {
     selectedRoleId,
     selectedPermissionCode,
@@ -216,8 +199,6 @@ export function useUserPermissionEditor(input: UserPermissionEditorInput) {
     isSelectedPermissionGroup,
     roleTagClosable,
     permissionControlDisabled,
-    consumeSelectedRole,
-    consumeSelectedPermission,
   }
 }
 

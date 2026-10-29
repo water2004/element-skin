@@ -67,7 +67,13 @@
         </el-table-column>
         <el-table-column label="操作" width="100" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" @click.stop="openDetails(row)">详情</el-button>
+            <el-button
+              link
+              type="primary"
+              :disabled="detail.busy.value"
+              @click.stop="openDetails(row)"
+              >详情</el-button
+            >
           </template>
         </el-table-column>
       </el-table>
@@ -146,6 +152,7 @@
               link
               type="danger"
               :loading="revokingGrantId === row.id"
+              :disabled="grantFlow.busy.value"
               @click="revokeGrant(row)"
             >
               撤销
@@ -161,7 +168,7 @@
       :app="selectedApp"
       :catalog="catalog"
       :loading="detailLoading"
-      :reviewing="reviewingId === selectedApp?.client_id"
+      :reviewing="detail.busy.value"
       :can-review="canReviewApps"
       @review="review"
     />
@@ -171,7 +178,7 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Link, Refresh } from '@element-plus/icons-vue'
 import {
@@ -193,10 +200,13 @@ import UiCard from '@/components/ui/UiCard.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AdminOAuthAppDetailDialog from '@/components/admin/oauth/AdminOAuthAppDetailDialog.vue'
-import { getErrorMessage } from '@/utils/error'
+import { getErrorMessage, getErrorStatus } from '@/utils/error'
+import { useDialogFlow } from '@/composables/useDialogFlow'
 
 const status = ref<OAuthClientStatus | 'all'>('all')
-const { user } = storeToRefs(useSessionStore())
+const sessionStore = useSessionStore()
+const { user } = storeToRefs(sessionStore)
+const actorKey = computed(() => (user.value ? `${sessionStore.generation}:${user.value.id}` : null))
 const permissionSet = computed(() => new Set(user.value?.permissions || []))
 const canReadApps = computed(() => permissionSet.value.has('oauth_app.read.any'))
 const canReviewApps = computed(() => permissionSet.value.has('oauth_app.review.any'))
@@ -209,7 +219,6 @@ const catalog = ref<PermissionDefinition[]>([])
 const loading = ref(false)
 const detailLoading = ref(false)
 const reviewingId = ref('')
-const detailVisible = ref(false)
 const grantsLoading = ref(false)
 const revokingGrantId = ref('')
 const selectedApp = ref<OAuthClient | null>(null)
@@ -224,8 +233,65 @@ const statusOptions: Array<{
   { label: '已停用', value: 'disabled' },
 ]
 
-onMounted(async () => {
-  await loadData()
+const targetId = ref('')
+const grantTargetId = ref('')
+let detailPromptOwner: symbol | null = null
+let grantPromptOwner: symbol | null = null
+let disposed = false
+let appsRead = 0
+let grantsRead = 0
+let catalogRead = 0
+const detail = useDialogFlow({
+  actorKey: computed(() => (actorKey.value ? `${actorKey.value}:${targetId.value}` : null)),
+  allowed: canReadApps,
+  dirty: computed(() => false),
+  reset: () => {
+    selectedApp.value = null
+    detailLoading.value = false
+    reviewingId.value = ''
+    if (detailPromptOwner) {
+      detailPromptOwner = null
+      ElMessageBox.close()
+    }
+  },
+})
+const detailVisible = detail.open
+const grantFlow = useDialogFlow({
+  actorKey: computed(() => (actorKey.value ? `${actorKey.value}:${grantTargetId.value}` : null)),
+  allowed: computed(() => canReadGrants.value && canRevokeGrants.value),
+  dirty: computed(() => false),
+  reset: () => {
+    revokingGrantId.value = ''
+    if (grantPromptOwner) {
+      grantPromptOwner = null
+      ElMessageBox.close()
+    }
+  },
+})
+watch(
+  canReviewApps,
+  (allowed) => {
+    if (!allowed && detail.busy.value) detail.open.value = false
+  },
+  { flush: 'sync' },
+)
+watch(
+  [actorKey, canReadApps, canReadGrants, canReadPermissionCatalog],
+  () => {
+    appsRead++
+    grantsRead++
+    catalogRead++
+    apps.value = []
+    grants.value = []
+    catalog.value = []
+    loading.value = false
+    grantsLoading.value = false
+    if (actorKey.value) void loadData()
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  disposed = true
 })
 
 async function loadData() {
@@ -237,82 +303,152 @@ async function loadData() {
 }
 
 async function loadCatalog() {
-  const res = await getPermissionCatalog()
-  catalog.value = res.data.permissions
+  const actor = actorKey.value
+  const request = ++catalogRead
+  const current = () =>
+    !disposed &&
+    actor === actorKey.value &&
+    request === catalogRead &&
+    canReadPermissionCatalog.value
+  try {
+    const res = await getPermissionCatalog()
+    if (current()) catalog.value = res.data.permissions
+  } catch (error) {
+    if (current()) ElMessage.error(getErrorMessage(error, '加载权限目录失败'))
+  }
 }
 
 async function loadApps() {
   if (!canReadApps.value) return
+  const actor = actorKey.value
+  const request = ++appsRead
+  const current = () =>
+    !disposed && actor === actorKey.value && request === appsRead && canReadApps.value
   loading.value = true
   try {
     const res = await listAdminOAuthApps(status.value)
-    apps.value = res.data.items
+    if (current()) apps.value = res.data.items
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '加载第三方应用失败'))
+    if (current()) ElMessage.error(getErrorMessage(error, '加载第三方应用失败'))
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 async function review(clientId: string, nextStatus: Exclude<OAuthClientStatus, 'pending'>) {
-  if (!canReviewApps.value) return
-  const reason = await reviewReason(nextStatus)
-  if (reason === null) return
+  const app = selectedApp.value
+  if (
+    !canReviewApps.value ||
+    detail.busy.value ||
+    detailLoading.value ||
+    !app ||
+    app.client_id !== clientId ||
+    app.status === nextStatus
+  )
+    return
+  const originalStatus = app.status
+  const updatedAt = app.updated_at
+  const current = detail.start()
+  if (!current) return
   reviewingId.value = clientId
   try {
-    const res = await reviewAdminOAuthApp(clientId, nextStatus, reason)
-    apps.value = apps.value.map((app) =>
-      app.client_id === clientId ? summaryFromClient(res.data) : app,
+    const reason = await reviewReason(nextStatus)
+    if (
+      reason === null ||
+      !current() ||
+      !canReviewApps.value ||
+      selectedApp.value?.status !== originalStatus ||
+      selectedApp.value?.updated_at !== updatedAt
     )
-    if (selectedApp.value?.client_id === clientId) {
-      selectedApp.value = res.data
-    }
+      return
+    const res = await reviewAdminOAuthApp(clientId, nextStatus, reason)
+    if (!current()) return
+    appsRead++
+    loading.value = false
+    apps.value = apps.value.map((item) =>
+      item.client_id === clientId ? summaryFromClient(res.data) : item,
+    )
+    selectedApp.value = res.data
     ElMessage.success('应用状态已更新')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '更新应用状态失败'))
+    if (current())
+      ElMessage.error(
+        getErrorMessage(error, '更新应用状态失败') +
+          (!getErrorStatus(error) ? '；未能确认写入结果，请核对后再重试' : ''),
+      )
   } finally {
-    reviewingId.value = ''
+    if (current()) reviewingId.value = ''
+    detail.finish(current)
   }
 }
 
 async function loadGrants() {
   if (!canReadGrants.value) return
+  const actor = actorKey.value
+  const request = ++grantsRead
+  const current = () =>
+    !disposed && actor === actorKey.value && request === grantsRead && canReadGrants.value
   grantsLoading.value = true
   try {
     const response = await listAdminOAuthGrants()
-    grants.value = response.data.items
+    if (current()) grants.value = response.data.items
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '加载用户授权失败'))
+    if (current()) ElMessage.error(getErrorMessage(error, '加载用户授权失败'))
   } finally {
-    grantsLoading.value = false
+    if (current()) grantsLoading.value = false
   }
 }
 
 async function revokeGrant(grant: OAuthGrant) {
-  if (!canRevokeGrants.value) return
+  if (!canRevokeGrants.value || grantFlow.busy.value || grant.status !== 'active') return
+  grantTargetId.value = grant.id
+  grantFlow.open.value = true
+  const current = grantFlow.start()
+  if (!current) return
+  const id = grant.id
+  revokingGrantId.value = id
   try {
-    await ElMessageBox.confirm(
-      '撤销后，该授权下的访问令牌、刷新令牌和未使用授权码都会立即失效。',
-      '撤销用户授权',
-      { type: 'warning', confirmButtonText: '撤销', cancelButtonText: '取消' },
+    const owner = Symbol('grant confirmation')
+    grantPromptOwner = owner
+    try {
+      await ElMessageBox.confirm(
+        '撤销后，该授权下的访问令牌、刷新令牌和未使用授权码都会立即失效。',
+        '撤销用户授权',
+        { type: 'warning', confirmButtonText: '撤销', cancelButtonText: '取消' },
+      )
+    } finally {
+      if (grantPromptOwner === owner) grantPromptOwner = null
+    }
+    if (
+      !current() ||
+      !canRevokeGrants.value ||
+      !grants.value.some((item) => item.id === id && item.status === 'active')
     )
-    revokingGrantId.value = grant.id
-    await revokeAdminOAuthGrant(grant.id)
+      return
+    await revokeAdminOAuthGrant(id)
+    if (!current()) return
+    grantsRead++
+    grantsLoading.value = false
     grants.value = grants.value.map((item) =>
-      item.id === grant.id ? { ...item, status: 'revoked' as const, revoked_at: Date.now() } : item,
+      item.id === id ? { ...item, status: 'revoked' as const, revoked_at: Date.now() } : item,
     )
     ElMessage.success('用户授权已撤销')
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(getErrorMessage(error, '撤销用户授权失败'))
-    }
+    if (current() && error !== 'cancel' && error !== 'close')
+      ElMessage.error(
+        getErrorMessage(error, '撤销用户授权失败') +
+          (!getErrorStatus(error) ? '；未能确认写入结果，请核对后再重试' : ''),
+      )
   } finally {
-    revokingGrantId.value = ''
+    if (current()) grantFlow.open.value = false
+    grantFlow.finish(current)
   }
 }
 
 async function reviewReason(nextStatus: Exclude<OAuthClientStatus, 'pending'>) {
   if (nextStatus === 'active') return ''
+  const owner = Symbol('review reason')
+  detailPromptOwner = owner
   try {
     const promptResult = (await ElMessageBox.prompt(
       nextStatus === 'rejected' ? '请填写驳回原因' : '请填写停用原因',
@@ -333,21 +469,28 @@ async function reviewReason(nextStatus: Exclude<OAuthClientStatus, 'pending'>) {
     return promptResult.value.trim()
   } catch {
     return null
+  } finally {
+    if (detailPromptOwner === owner) detailPromptOwner = null
   }
 }
 
 async function openDetails(app: OAuthClientSummary) {
-  selectedApp.value = null
+  if (detail.busy.value || !canReadApps.value) return
+  detailVisible.value = false
+  targetId.value = app.client_id
   detailVisible.value = true
+  const current = detail.snapshot()
   detailLoading.value = true
   try {
     const res = await getAdminOAuthApp(app.client_id)
-    selectedApp.value = res.data
+    if (current()) selectedApp.value = res.data
   } catch (error) {
-    detailVisible.value = false
-    ElMessage.error(getErrorMessage(error, '加载应用详情失败'))
+    if (current()) {
+      detailVisible.value = false
+      ElMessage.error(getErrorMessage(error, '加载应用详情失败'))
+    }
   } finally {
-    detailLoading.value = false
+    if (current()) detailLoading.value = false
   }
 }
 
