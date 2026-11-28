@@ -64,7 +64,7 @@ export function useIdentityProviderForm() {
   let revision = 0
   let disposed = false
 
-  useUnsavedChangesGuard({ dirty: hasChanges, busy: saving })
+  useUnsavedChangesGuard({ context: actorKey, dirty: hasChanges, busy: saving })
 
   function snapshot() {
     const currentRevision = revision

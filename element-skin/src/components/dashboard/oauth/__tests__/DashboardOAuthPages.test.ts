@@ -204,6 +204,34 @@ describe('OAuth application pages', () => {
     mounted.unmount()
   })
 
+  it('keeps the confirmed developer empty state while updating and retries failed grants on return', async () => {
+    apiMocks.listOAuthApps.mockResolvedValue({ data: { items: [] } })
+    apiMocks.listOAuthGrants.mockRejectedValueOnce(new Error('offline'))
+    const mounted = await mountPage(
+      '/dashboard/oauth',
+      [{ path: '/dashboard/oauth', component: DashboardOAuthApps }],
+      ['oauth_app.read.owned', 'oauth_grant.read.owned'],
+    )
+    const empty = mounted.root.querySelector('.el-empty')!
+    expect(empty.textContent).toContain('还没有申请应用')
+    expect(findButton(mounted.root, '重试加载')).toBeDefined()
+    let finish!: (value: unknown) => void
+    apiMocks.listOAuthApps.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    findButton(mounted.root, '更新状态').click()
+    await nextTick()
+    expect(mounted.root.querySelector('.el-empty')).toBe(empty)
+    finish({ data: { items: [] } })
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+    await flushUI()
+    expect(apiMocks.listOAuthGrants).toHaveBeenCalledTimes(2)
+    expect(mounted.root.textContent).toContain(activeGrant.client_id)
+    expect(mounted.root.textContent).not.toContain('重试加载')
+  })
+
   it('loads the application list, revokes a grant, and navigates to the editor', async () => {
     const mounted = await mountPage(
       '/dashboard/oauth',

@@ -1,5 +1,5 @@
 <template>
-  <UiDialog v-model="visible" title="添加外部身份" :busy="!!authorizingProviderId">
+  <UiDialog v-model="visible" title="添加外部身份" :busy="busy">
     <div class="grid gap-4">
       <p class="m-0 text-sm leading-6 text-[var(--color-text-light)]">
         选择身份提供方后会前往其登录页面。同一个提供方可以连接多个账号，已有身份不会被覆盖。
@@ -45,7 +45,7 @@
             hover-effect
             variant="primary"
             :loading="authorizingProviderId === provider.id"
-            :disabled="!!authorizingProviderId"
+            :disabled="busy"
             @click="$emit('connect', provider.id)"
           >
             {{ identityCount(provider.id) ? '添加另一个' : '连接' }}
@@ -57,7 +57,7 @@
     </div>
 
     <template #footer="{ requestClose }">
-      <el-button :disabled="!!authorizingProviderId" @click="requestClose">关闭</el-button>
+      <el-button :disabled="busy" @click="requestClose">关闭</el-button>
     </template>
   </UiDialog>
 </template>
@@ -73,6 +73,7 @@ const props = defineProps<{
   providers: IdentityProvider[]
   identities: ExternalIdentity[]
   authorizingProviderId: string
+  busy: boolean
 }>()
 
 defineEmits<{

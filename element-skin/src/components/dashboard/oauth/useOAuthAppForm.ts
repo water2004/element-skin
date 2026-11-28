@@ -123,7 +123,7 @@ export function useOAuthAppForm(options: { onSecretRotated?: () => void } = {}) 
   let confirmationOwner: symbol | null = null
   let handoff: { actor: string | null; permissions: string; target: string } | null = null
 
-  useUnsavedChangesGuard({ dirty: hasChanges, busy })
+  useUnsavedChangesGuard({ context: context, dirty: hasChanges, busy })
 
   function snapshot() {
     const version = revision

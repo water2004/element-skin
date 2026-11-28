@@ -21,11 +21,7 @@
       </div>
 
       <div class="fallback-history-grid">
-        <div
-          v-for="api in API_ROWS"
-          :key="api.key"
-          class="fallback-history-row"
-        >
+        <div v-for="api in API_ROWS" :key="api.key" class="fallback-history-row">
           <div class="fallback-history-label" :class="`state-${currentStatus(api.key)}`">
             <span class="fallback-history-state-dot" />
             <span class="fallback-history-row-label">{{ api.label }}</span>
@@ -48,7 +44,8 @@
           :key="idx"
           class="fallback-history-axis-tick"
           :style="{ left: `${label.percent}%`, transform: axisTransform(idx) }"
-        >{{ label.text }}</span>
+          >{{ label.text }}</span
+        >
       </div>
     </div>
   </UiCard>
@@ -75,7 +72,7 @@ interface HourBucket {
   down: number
 }
 
-const props = defineProps<{ entry: FallbackStatusEntry }>()
+const props = defineProps<{ entry: FallbackStatusEntry; now: number }>()
 
 const HISTORY_MS = 24 * 3600_000
 const CELL_PITCH_PX = 12
@@ -87,9 +84,7 @@ const MAX_LABELS = 7
 
 const trackRefs = ref<HTMLElement[]>([])
 const trackWidth = ref(0)
-const now = ref(Date.now())
 let resizeObserver: ResizeObserver | null = null
-let nowTimer: ReturnType<typeof setInterval> | null = null
 
 const bucketCount = computed(() => {
   if (!trackWidth.value) return 24
@@ -98,10 +93,13 @@ const bucketCount = computed(() => {
 
 const labelCount = computed(() => {
   if (!trackWidth.value) return 4
-  return Math.min(MAX_LABELS, Math.max(MIN_LABELS, Math.floor(trackWidth.value / LABEL_PITCH_PX) + 1))
+  return Math.min(
+    MAX_LABELS,
+    Math.max(MIN_LABELS, Math.floor(trackWidth.value / LABEL_PITCH_PX) + 1),
+  )
 })
 
-const baseMs = computed(() => now.value - HISTORY_MS)
+const baseMs = computed(() => props.now - HISTORY_MS)
 
 function currentStatus(key: ApiKey): 'up' | 'down' | 'unknown' {
   if (!props.entry.latest) return 'unknown'
@@ -121,10 +119,14 @@ const overallStatus = computed(() => {
 
 const overallText = computed(() => {
   switch (overallStatus.value) {
-    case 'online': return '全部在线'
-    case 'partial': return '部分在线'
-    case 'offline': return '全部离线'
-    default: return '尚未探测'
+    case 'online':
+      return '全部在线'
+    case 'partial':
+      return '部分在线'
+    case 'offline':
+      return '全部离线'
+    default:
+      return '尚未探测'
   }
 })
 
@@ -224,22 +226,20 @@ onMounted(async () => {
     resizeObserver = new ResizeObserver(() => refreshTrackWidth())
     resizeObserver.observe(track)
   }
-  nowTimer = setInterval(() => {
-    now.value = Date.now()
-  }, 60_000)
 })
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
-  if (nowTimer) clearInterval(nowTimer)
-  nowTimer = null
 })
 
-watch(() => props.entry, async () => {
-  await nextTick()
-  refreshTrackWidth()
-})
+watch(
+  () => props.entry,
+  async () => {
+    await nextTick()
+    refreshTrackWidth()
+  },
+)
 </script>
 
 <style scoped>
@@ -287,10 +287,22 @@ watch(() => props.entry, async () => {
   font-weight: 600;
   flex-shrink: 0;
 }
-.overall-online { background: rgba(103, 194, 58, 0.15); color: var(--el-color-success); }
-.overall-partial { background: rgba(230, 162, 60, 0.15); color: var(--el-color-warning); }
-.overall-offline { background: rgba(245, 108, 108, 0.15); color: var(--el-color-danger); }
-.overall-unknown { background: rgba(144, 147, 153, 0.15); color: var(--el-color-info); }
+.overall-online {
+  background: rgba(103, 194, 58, 0.15);
+  color: var(--el-color-success);
+}
+.overall-partial {
+  background: rgba(230, 162, 60, 0.15);
+  color: var(--el-color-warning);
+}
+.overall-offline {
+  background: rgba(245, 108, 108, 0.15);
+  color: var(--el-color-danger);
+}
+.overall-unknown {
+  background: rgba(144, 147, 153, 0.15);
+  color: var(--el-color-info);
+}
 
 .fallback-history {
   padding-top: 4px;
@@ -337,12 +349,24 @@ watch(() => props.entry, async () => {
   background: var(--el-color-info);
   flex-shrink: 0;
 }
-.state-up { color: var(--el-color-success); }
-.state-up .fallback-history-state-dot { background: var(--el-color-success); }
-.state-down { color: var(--el-color-danger); }
-.state-down .fallback-history-state-dot { background: var(--el-color-danger); }
-.state-unknown { color: var(--el-color-info); }
-.state-unknown .fallback-history-state-dot { background: var(--el-color-info); }
+.state-up {
+  color: var(--el-color-success);
+}
+.state-up .fallback-history-state-dot {
+  background: var(--el-color-success);
+}
+.state-down {
+  color: var(--el-color-danger);
+}
+.state-down .fallback-history-state-dot {
+  background: var(--el-color-danger);
+}
+.state-unknown {
+  color: var(--el-color-info);
+}
+.state-unknown .fallback-history-state-dot {
+  background: var(--el-color-info);
+}
 
 .fallback-history-track {
   display: grid;
@@ -356,10 +380,21 @@ watch(() => props.entry, async () => {
   background: var(--color-background-soft);
   border: 1px solid var(--color-border);
 }
-.cell-up { background: var(--el-color-success); border-color: var(--el-color-success); }
-.cell-down { background: var(--el-color-danger); border-color: var(--el-color-danger); }
-.cell-mixed { background: var(--el-color-warning); border-color: var(--el-color-warning); }
-.cell-empty { background: transparent; }
+.cell-up {
+  background: var(--el-color-success);
+  border-color: var(--el-color-success);
+}
+.cell-down {
+  background: var(--el-color-danger);
+  border-color: var(--el-color-danger);
+}
+.cell-mixed {
+  background: var(--el-color-warning);
+  border-color: var(--el-color-warning);
+}
+.cell-empty {
+  background: transparent;
+}
 
 .fallback-history-axis {
   position: relative;
@@ -377,7 +412,11 @@ watch(() => props.entry, async () => {
 }
 
 @media (max-width: 768px) {
-  .fallback-history-row { grid-template-columns: 80px 1fr; }
-  .fallback-history-axis { margin-left: 90px; }
+  .fallback-history-row {
+    grid-template-columns: 80px 1fr;
+  }
+  .fallback-history-axis {
+    margin-left: 90px;
+  }
 }
 </style>

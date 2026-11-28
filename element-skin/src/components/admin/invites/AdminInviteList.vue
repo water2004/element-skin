@@ -5,17 +5,32 @@
       <template #actions>
         <UiButton
           loading-mode="icon"
-          :loading="pagination.isLoading.value"
+          :loading="loading"
           :icon="Refresh"
-          @click="loadInvites"
+          :disabled="busy"
+          @click="list.read('current')"
           >刷新</UiButton
         >
-        <el-button type="primary" :icon="Plus" @click="showInviteDialog">创建邀请码</el-button>
+        <el-button
+          type="primary"
+          :icon="Plus"
+          v-if="can('invite.create.any')"
+          :disabled="busy"
+          @click="showInviteDialog"
+          >创建邀请码</el-button
+        >
       </template>
     </PageHeader>
 
+    <p v-if="list.readFailed.value" role="alert">邀请码列表读取失败，请点击刷新重试。</p>
     <UiCard shadow="never">
       <el-table :data="invites" class="modern-table w-full">
+        <template #empty>
+          <span v-if="!can('invite.read.any')">当前权限不能读取邀请码列表</span>
+          <span v-else-if="list.readFailed.value">读取失败</span>
+          <span v-else-if="list.confirmed.value">暂无邀请码</span>
+          <span v-else>读取中</span>
+        </template>
         <el-table-column prop="code" label="邀请码" min-width="180">
           <template #default="{ row }">
             <el-text copyable class="code-text">{{ row.code }}</el-text>
@@ -23,10 +38,7 @@
         </el-table-column>
         <el-table-column label="可用次数" width="120" align="center">
           <template #default="{ row }">
-            <div
-              class="usage-tag"
-              :style="{ backgroundColor: getRemainingBg(row), color: getRemainingColor(row) }"
-            >
+            <div class="usage-tag" :class="`usage-tag--${remainingTone(row)}`">
               {{ row.used_count || 0 }} / {{ row.total_uses || '∞' }}
             </div>
           </template>
@@ -48,7 +60,15 @@
         </el-table-column>
         <el-table-column label="操作" width="80" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button size="small" type="danger" :icon="Delete" @click="deleteInvite(row)" link />
+            <el-button
+              size="small"
+              type="danger"
+              :icon="Delete"
+              v-if="can('invite.delete.any')"
+              :disabled="busy || loading || list.readFailed.value"
+              @click="deleteInvite(row)"
+              link
+            />
           </template>
         </el-table-column>
       </el-table>
@@ -57,13 +77,13 @@
         <CursorPager
           v-if="invites.length > 0"
           :count="invites.length"
-          :loading="pagination.isLoading.value"
-          :disabled-prev="!pagination.canGoPrev.value"
-          :disabled-next="!pagination.canGoNext.value"
+          :loading="loading"
+          :disabled-prev="busy || !pagination.canGoPrev.value"
+          :disabled-next="busy || !pagination.canGoNext.value"
           :page-size="pagination.limit.value"
-          @prev="handlePrevPage"
-          @next="handleNextPage"
-          @page-size-change="handlePageSizeChange"
+          @prev="list.read('prev')"
+          @next="list.read('next')"
+          @page-size-change="list.changeLimit"
         />
       </div>
     </UiCard>
@@ -139,27 +159,22 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
 import { Refresh, Plus, Delete, Ticket } from '@element-plus/icons-vue'
 import CursorPager from '@/components/common/CursorPager.vue'
-import { useCursorPagination } from '@/composables/useCursorPagination'
+import { useAdminList } from '@/components/admin/useAdminList'
 import { getAdminInvites, createAdminInvite, deleteAdminInvite } from '@/api/admin/invites'
 import type { Invite } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
-import { getErrorMessage } from '@/utils/error'
 
-const invites = ref<Invite[]>([])
-const pagination = useCursorPagination<Invite>(20)
-const limit = pagination.limit
 const inviteDialogVisible = ref(false)
 const inviteMode = ref('auto')
 const customInviteCode = ref('')
 const previewInviteCode = ref('')
-const creating = ref(false)
 const inviteUsesMode = ref('limited')
 const inviteUses = ref(1)
 const inviteNote = ref('')
@@ -172,6 +187,18 @@ watch(
 )
 onBeforeUnmount(resetInviteForm)
 
+const list = useAdminList<Invite>({
+  readPermission: 'invite.read.any',
+  readError: '加载列表失败',
+  fetch: async (cursor, limit) => (await getAdminInvites({ cursor, limit })).data,
+  closeEditor: () => {
+    inviteDialogVisible.value = false
+    resetInviteForm()
+  },
+})
+const { pagination, loading, busy, can } = list
+const invites = pagination.items
+const creating = computed(() => list.command.value === 'create')
 function formatDate(ts: number | undefined) {
   return ts
     ? new Date(ts).toLocaleString('zh-CN', {
@@ -181,45 +208,6 @@ function formatDate(ts: number | undefined) {
         minute: '2-digit',
       })
     : '-'
-}
-
-async function loadInvites() {
-  try {
-    const res = await getAdminInvites({
-      cursor: pagination.currentCursor.value,
-      limit: limit.value,
-    })
-    invites.value = res.data.items
-    pagination.setPageData(res.data)
-  } catch {
-    ElMessage.error('加载列表失败')
-  }
-}
-
-async function handleNextPage() {
-  await pagination.goToNextPage(async (cursor, pageLimit) => {
-    const res = await getAdminInvites({ cursor, limit: pageLimit })
-    invites.value = res.data.items
-    return res.data
-  })
-}
-
-async function handlePrevPage() {
-  await pagination.goToPrevPage(async (cursor, pageLimit) => {
-    const res = await getAdminInvites({ cursor, limit: pageLimit })
-    invites.value = res.data.items
-    return res.data
-  })
-}
-
-async function refreshFirstPage() {
-  pagination.reset()
-  await loadInvites()
-}
-
-async function handlePageSizeChange(value: number) {
-  if (!pagination.setLimit(value)) return
-  await refreshFirstPage()
 }
 
 function generateRandomCode() {
@@ -239,7 +227,7 @@ function resetInviteForm() {
 }
 
 function showInviteDialog() {
-  if (creating.value) return
+  if (busy.value || !can('invite.create.any')) return
   resetInviteForm()
   refreshPreview()
   inviteDialogVisible.value = true
@@ -249,20 +237,11 @@ function refreshPreview() {
   previewInviteCode.value = generateRandomCode()
 }
 
-const getRemainingBg = (row: Invite) => {
-  if (!row.total_uses) return 'rgba(103, 194, 58, 0.1)'
-  const rem = row.total_uses - (row.used_count || 0)
-  if (rem <= 0) return 'rgba(245, 108, 108, 0.1)'
-  if (rem <= row.total_uses * 0.2) return 'rgba(230, 162, 60, 0.1)'
-  return 'rgba(64, 158, 255, 0.1)'
-}
-
-const getRemainingColor = (row: Invite) => {
-  if (!row.total_uses) return 'var(--el-color-success)'
-  const rem = row.total_uses - (row.used_count || 0)
-  if (rem <= 0) return 'var(--el-color-danger)'
-  if (rem <= row.total_uses * 0.2) return 'var(--el-color-warning)'
-  return 'var(--el-color-primary)'
+function remainingTone(row: Invite) {
+  if (!row.total_uses) return 'success'
+  const remaining = row.total_uses - (row.used_count || 0)
+  if (remaining <= 0) return 'danger'
+  return remaining <= row.total_uses * 0.2 ? 'warning' : 'primary'
 }
 
 async function confirmCreateInvite() {
@@ -270,34 +249,35 @@ async function confirmCreateInvite() {
   const code = inviteMode.value === 'auto' ? previewInviteCode.value : customInviteCode.value
   if (code.length === 0) return ElMessage.warning('请输入邀请码')
 
-  creating.value = true
-  try {
-    const payload = {
+  if (!inviteDialogVisible.value) return
+  await list.run('create', 'invite.create.any', '创建失败', async (current) => {
+    await createAdminInvite({
       code,
       note: inviteNote.value,
       total_uses: inviteUsesMode.value === 'unlimited' ? null : inviteUses.value,
-    }
-    await createAdminInvite(payload)
+    })
+    if (!current()) return
     ElMessage.success('创建成功')
     inviteDialogVisible.value = false
-    await refreshFirstPage()
-  } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '创建失败'))
-  } finally {
-    creating.value = false
-  }
+    await list.read('first', true)
+  })
 }
 
 async function deleteInvite(invite: Invite) {
-  try {
-    await ElMessageBox.confirm('确定删除该邀请码吗？', '确认', { type: 'warning' })
+  await list.run('delete', 'invite.delete.any', '删除邀请码失败', async (current) => {
+    if (
+      !(await list.confirmDelete('确定删除该邀请码吗？', '确认')) ||
+      !current() ||
+      !invites.value.includes(invite)
+    )
+      return
     await deleteAdminInvite(invite.code)
+    if (!current()) return
+    invites.value = invites.value.filter((item) => item.code !== invite.code)
     ElMessage.success('已删除')
-    await refreshFirstPage()
-  } catch {}
+    await list.read('first', true)
+  })
 }
-
-onMounted(refreshFirstPage)
 </script>
 
 <style scoped>
@@ -312,6 +292,22 @@ onMounted(refreshFirstPage)
   border-radius: 20px;
   font-size: 12px;
   font-weight: 600;
+}
+.usage-tag--success {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+.usage-tag--danger {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+.usage-tag--warning {
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+.usage-tag--primary {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
 }
 .note-text {
   color: var(--color-text-light);

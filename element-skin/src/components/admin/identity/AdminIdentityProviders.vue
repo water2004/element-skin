@@ -67,7 +67,10 @@
       </div>
     </UiCard>
 
-    <div v-loading="loading" class="min-h-[220px]">
+    <div v-loading="loading && !listRead.confirmed.value" class="min-h-[220px]">
+      <p v-if="listRead.failed.value" role="alert">
+        提供方读取失败。<el-button link @click="loadProviders()">重试加载</el-button>
+      </p>
       <div v-if="providers.length" class="grid gap-4">
         <UiCard v-for="provider in providers" :key="provider.id">
           <div class="flex flex-col md:flex-row md:items-start gap-4">
@@ -105,22 +108,33 @@
               </div>
             </div>
             <ActionBar>
-              <el-button v-if="canUpdate" @click="openEdit(provider)">编辑</el-button>
-              <el-button v-if="canDelete" type="danger" plain @click="removeProvider(provider)">
+              <el-button v-if="canUpdate" :disabled="deleting" @click="openEdit(provider)"
+                >编辑</el-button
+              >
+              <el-button
+                v-if="canDelete"
+                :disabled="deleting"
+                type="danger"
+                plain
+                @click="removeProvider(provider)"
+              >
                 删除
               </el-button>
             </ActionBar>
           </div>
         </UiCard>
       </div>
-      <el-empty v-else-if="!loading && canRead" description="尚未配置外部 OIDC 提供方" />
+      <el-empty
+        v-else-if="listRead.confirmed.value && canRead"
+        description="尚未配置外部 OIDC 提供方"
+      />
     </div>
   </PageContainer>
 </template>
 
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Plus, Promotion } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
@@ -134,10 +148,18 @@ import { storeToRefs } from 'pinia'
 import { getErrorMessage } from '@/utils/error'
 import { getOpenIDConfiguration, type OpenIDConfiguration } from '@/api/oauth'
 
+import { useActorScope } from '@/composables/useActorScope'
+import { useReadState } from '@/composables/useReadState'
+import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 const router = useRouter()
 const { user } = storeToRefs(useSessionStore())
 const providers = ref<AdminIdentityProvider[]>([])
-const loading = ref(false)
+const actor = useActorScope()
+const listRead = useReadState()
+const loading = listRead.loading
+const deleting = ref(false)
+let confirming = false
+useUnsavedChangesGuard({ dirty: computed(() => false), busy: deleting })
 const discovery = ref<OpenIDConfiguration | null>(null)
 const discoveryLoading = ref(false)
 const discoveryError = ref(false)
@@ -181,37 +203,60 @@ function openEdit(provider: AdminIdentityProvider) {
   })
 }
 
-async function loadProviders() {
+function loadProviders(replace = false) {
   if (!canRead.value) return
-  loading.value = true
-  try {
-    const response = await getAdminIdentityProviders()
-    providers.value = response.data.items
-  } catch (e: unknown) {
-    ElMessage.error('加载提供方失败: ' + getErrorMessage(e, '加载失败'))
-  } finally {
-    loading.value = false
-  }
+  return listRead.load(
+    getAdminIdentityProviders,
+    (res) => {
+      providers.value = res.data.items
+    },
+    (error) => ElMessage.error('加载提供方失败: ' + getErrorMessage(error, '加载失败')),
+    replace,
+  )
 }
 
 async function removeProvider(provider: AdminIdentityProvider) {
+  if (!canDelete.value || deleting.value) return
+  deleting.value = confirming = true
+  const current = actor.capture()
   try {
     await ElMessageBox.confirm(
       '删除后将同时移除该提供方下的所有外部身份、授权凭据和正版绑定关系；本站角色不会被删除。此操作无法恢复。',
       `删除 ${provider.name}`,
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
+    if (!current() || !providers.value.includes(provider)) return
+    confirming = false
     await deleteIdentityProvider(provider.id)
+    if (!current()) return
+    providers.value = providers.value.filter((item) => item.id !== provider.id)
     ElMessage.success('提供方已删除')
-    await loadProviders()
+    await loadProviders(true)
   } catch (e: unknown) {
-    if (e !== 'cancel' && e !== 'close') {
+    if (current() && e !== 'cancel' && e !== 'close') {
       ElMessage.error('删除失败: ' + getErrorMessage(e, '删除失败'))
     }
+  } finally {
+    if (current()) deleting.value = confirming = false
   }
 }
 
-onMounted(loadProviders)
+function resetProviders() {
+  if (confirming) ElMessageBox.close()
+  deleting.value = confirming = false
+  listRead.reset()
+  providers.value = []
+}
+watch(
+  actor.key,
+  () => {
+    resetProviders()
+    void loadProviders()
+  },
+  { flush: 'sync' },
+)
+onBeforeUnmount(resetProviders)
+onMounted(() => loadProviders())
 
 onMounted(async () => {
   discoveryLoading.value = true

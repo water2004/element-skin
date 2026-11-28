@@ -1,6 +1,7 @@
 import { createApp, nextTick, type Component } from 'vue'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import fixtures from '../../../../testdata/password-policy.json'
 import { passwordErrorFixtures } from '@/utils/__tests__/fixtures/passwordErrors'
@@ -138,6 +139,7 @@ async function mountPage(component: Component, path: string) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const app = createApp(component)
+  app.use(createPinia())
   app.use(router)
   app.use(ElementPlus)
   app.mount(host)

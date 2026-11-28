@@ -4,12 +4,23 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 interface UnsavedChangesOptions {
   dirty: Readonly<Ref<boolean>>
+  context?: Readonly<Ref<unknown>>
   busy?: Readonly<Ref<boolean>>
 }
 
-export function useUnsavedChangesGuard({ dirty, busy }: UnsavedChangesOptions) {
+export function useUnsavedChangesGuard({ dirty, busy, context }: UnsavedChangesOptions) {
   let disposed = false
   let pending: Promise<boolean> | null = null
+
+  let revision = 0
+  let pendingAction: 'leave' | 'reload' | undefined
+  function invalidate() {
+    revision++
+    if (pending) ElMessageBox.close()
+    pending = null
+    pendingAction = undefined
+  }
+  if (context) watch(context, invalidate, { flush: 'sync' })
 
   function warnBeforeUnload(event: BeforeUnloadEvent) {
     if (dirty.value || busy?.value) event.preventDefault()
@@ -32,7 +43,9 @@ export function useUnsavedChangesGuard({ dirty, busy }: UnsavedChangesOptions) {
       return false
     }
     if (!dirty.value) return true
-    if (pending) return pending
+    if (pending) return action === pendingAction && pending
+    const owner = revision
+    pendingAction = action
     const reloading = action === 'reload'
     pending = ElMessageBox.confirm(
       reloading
@@ -47,10 +60,10 @@ export function useUnsavedChangesGuard({ dirty, busy }: UnsavedChangesOptions) {
         distinguishCancelAndClose: true,
       },
     )
-      .then(() => !disposed && !busy?.value)
+      .then(() => owner === revision && !disposed && !busy?.value)
       .catch(() => false)
       .finally(() => {
-        pending = null
+        if (owner === revision) pending = null
       })
     return pending
   }
@@ -62,6 +75,7 @@ export function useUnsavedChangesGuard({ dirty, busy }: UnsavedChangesOptions) {
   })
   onBeforeUnmount(() => {
     disposed = true
+    invalidate()
   })
 
   return { confirmReload: () => confirmDiscard('reload') }

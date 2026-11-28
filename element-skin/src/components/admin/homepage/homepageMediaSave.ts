@@ -15,6 +15,7 @@ export interface HomepageMediaSaveGateway {
 }
 
 interface HomepageMediaSaveOptions {
+  current?: () => boolean
   gateway?: HomepageMediaSaveGateway
   onProgress?: (savedItems: HomepageMedia[]) => void
 }
@@ -32,14 +33,16 @@ const httpGateway: HomepageMediaSaveGateway = {
 export async function saveHomepageMediaChanges(
   items: HomepageMedia[],
   savedItems: HomepageMedia[],
-  { gateway = httpGateway, onProgress }: HomepageMediaSaveOptions = {},
+  { gateway = httpGateway, onProgress, current = () => true }: HomepageMediaSaveOptions = {},
 ): Promise<HomepageMedia[]> {
   const changedItems = changedHomepageMediaItems(items, savedItems)
   const orderChanged = homepageMediaOrderChanged(items, savedItems)
   let acknowledged = cloneHomepageMediaItems(savedItems)
 
   for (const item of changedItems) {
+    if (!current()) return acknowledged
     const updated = await gateway.patch(item.id, buildHomepageMediaPatch(item))
+    if (!current()) return acknowledged
     Object.assign(item, normalizeHomepageMedia(updated))
     // 字段写入不代表排序已保存；失败后的放弃／重试以各请求实际成功的状态为准。
     acknowledged = acknowledged.map((saved) =>
@@ -47,8 +50,10 @@ export async function saveHomepageMediaChanges(
     )
     onProgress?.(cloneHomepageMediaItems(acknowledged))
   }
+  if (!current()) return acknowledged
   if (orderChanged) {
     await gateway.reorder(items.map((item) => item.id))
+    if (!current()) return acknowledged
     onProgress?.(cloneHomepageMediaItems(items))
   }
 

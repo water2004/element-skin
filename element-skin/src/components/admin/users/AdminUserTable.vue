@@ -1,5 +1,5 @@
 <template>
-  <el-table :data="users" class="modern-table w-full" v-loading="loading">
+  <el-table :data="users" :empty-text="emptyText" class="modern-table w-full" v-loading="loading">
     <el-table-column prop="display_name" label="用户名" min-width="150">
       <template #default="{ row }">
         <div class="flex items-center">
@@ -52,6 +52,7 @@ import { hasUserRole, isUserBanned, userAvatarInitial } from './userListDisplay'
 
 defineProps<{
   users: User[]
+  emptyText?: string
   loading: boolean
   disabled: boolean
   userAvatars: Record<string, string>

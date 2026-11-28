@@ -6,9 +6,10 @@ export interface UserQueryParams {
   q?: string
 }
 
+export const defaultBanHours = 24
 export const banDurationPresets = [
   { label: '1小时', value: 1 },
-  { label: '1天', value: 24 },
+  { label: '1天', value: defaultBanHours },
   { label: '3天', value: 72 },
   { label: '7天', value: 168 },
   { label: '30天', value: 720 },

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   saveFallbackConfiguration,
   type FallbackSaveGateway,
@@ -32,13 +32,7 @@ const schedulingCapabilityCases = schedulingCases.flatMap((scheduling) =>
 describe('fallback configuration save orchestration', () => {
   it.each(schedulingCapabilityCases)(
     'sends every field for $strategy scheduling and profile=$enableProfile hasjoined=$enableHasJoined whitelist=$enableWhitelist',
-    async ({
-      strategy,
-      interval,
-      enableProfile,
-      enableHasJoined,
-      enableWhitelist,
-    }) => {
+    async ({ strategy, interval, enableProfile, enableHasJoined, enableWhitelist }) => {
       const row = createRow({
         id: 81,
         rowKey: 'row-81',
@@ -402,8 +396,20 @@ describe('fallback configuration save orchestration', () => {
   })
 
   it('maps otherwise identical new endpoints by priority before sending whitelist packets', async () => {
-    const first = createRow({ id: null, rowKey: 'new-1', priority: 1, _initialWhitelist: [], _whitelist: [{ username: 'First', created_at: 1 }] })
-    const second = createRow({ id: null, rowKey: 'new-2', priority: 2, _initialWhitelist: [], _whitelist: [{ username: 'Second', created_at: 2 }] })
+    const first = createRow({
+      id: null,
+      rowKey: 'new-1',
+      priority: 1,
+      _initialWhitelist: [],
+      _whitelist: [{ username: 'First', created_at: 1 }],
+    })
+    const second = createRow({
+      id: null,
+      rowKey: 'new-2',
+      priority: 2,
+      _initialWhitelist: [],
+      _whitelist: [{ username: 'Second', created_at: 2 }],
+    })
     const savedSettings = {
       fallbacks: [endpointFromRow(first, 51), endpointFromRow(second, 52)],
     }
@@ -591,6 +597,30 @@ describe('fallback configuration save orchestration', () => {
     }
   })
 
+  it('retries only unacknowledged whitelist changes after a partial success', async () => {
+    const row = createRow({
+      _initialWhitelist: [],
+      _whitelist: [
+        { username: 'First', created_at: 1 },
+        { username: 'Second', created_at: 2 },
+      ],
+    })
+    const saved = { fallbacks: [endpointFromRow(row, 11)] }
+    const { gateway } = createGateway(saved)
+    const add = vi
+      .spyOn(gateway, 'addWhitelist')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('offline'))
+    const save = vi.spyOn(gateway, 'saveSettings')
+    const settings = { fallback_strategy: 'serial', fallback_probe_interval: 600 }
+    await expect(saveFallbackConfiguration(settings, [row], gateway)).rejects.toThrow('offline')
+    expect(row._initialWhitelist).toEqual([row._whitelist[0]])
+    await saveFallbackConfiguration(settings, [row], gateway, { writeSettings: false })
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(add.mock.calls.map(([body]) => body.username)).toEqual(['First', 'Second', 'Second'])
+    expect(row._initialWhitelist).toEqual(row._whitelist)
+  })
+
   it('rejects malformed or incomplete saved settings before sending whitelist packets', async () => {
     const row = createRow({
       _initialWhitelist: [],
@@ -651,7 +681,6 @@ describe('fallback configuration save orchestration', () => {
     ).rejects.toThrow('add failed')
     expect(calls.slice(2)).toEqual([
       { method: 'addWhitelist', payload: { username: 'New', endpoint_id: 11 } },
-      { method: 'removeWhitelist', username: 'Old', endpointId: 11 },
     ])
     expect(row._initialWhitelist).toEqual([{ username: 'Old', created_at: 1 }])
     expect(row._whitelist).toEqual([{ username: 'New', created_at: 2 }])

@@ -2,9 +2,18 @@ import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { getErrorMessage, getErrorStatus } from '@/utils/error'
+import { useSessionStore } from '@/stores/session'
 
 /** A detail's draft and write lock. API calls and object updates stay in its page. */
 export function useViewerSession(open: Ref<boolean>, key: Readonly<Ref<string>>) {
+  const session = useSessionStore()
+  const actor = computed(() =>
+    JSON.stringify([
+      session.generation,
+      session.user?.id,
+      [...(session.user?.permissions ?? [])].sort(),
+    ]),
+  )
   const busy = ref(false)
   const dirty = ref(false)
   const blocked = computed(() => busy.value || dirty.value)
@@ -13,18 +22,22 @@ export function useViewerSession(open: Ref<boolean>, key: Readonly<Ref<string>>)
   let disposed = false
 
   watch(
-    [open, key],
-    () => {
+    [open, key, actor],
+    ([, , scope], previous) => {
       revision.value++
       dirty.value = false
+      busy.value = false
+      if (previous && scope !== previous[2]) open.value = false
     },
     { flush: 'sync' },
   )
   onBeforeUnmount(() => {
     disposed = true
     revision.value++
+    busy.value = false
+    dirty.value = false
   })
-  useUnsavedChangesGuard({ dirty, busy })
+  useUnsavedChangesGuard({ context: revision, dirty, busy })
 
   function snapshot() {
     const version = revision.value
@@ -64,7 +77,7 @@ export function useViewerSession(open: Ref<boolean>, key: Readonly<Ref<string>>)
     const current = snapshot()
     try {
       const result = await action(current)
-      return result !== false && !disposed
+      return result !== false && current()
     } catch (error) {
       if (current() && error !== 'cancel' && error !== 'close') {
         const uncertain = !getErrorStatus(error)
@@ -74,7 +87,7 @@ export function useViewerSession(open: Ref<boolean>, key: Readonly<Ref<string>>)
       }
       return false
     } finally {
-      busy.value = false
+      if (current()) busy.value = false
     }
   }
 

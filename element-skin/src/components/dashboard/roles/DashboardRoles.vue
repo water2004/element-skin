@@ -48,7 +48,7 @@
 
     <div
       class="min-h-[400px]"
-      v-loading="loading || sessionPending"
+      v-loading="(loading && !listConfirmed) || sessionPending"
       element-loading-background="transparent"
     >
       <div
@@ -114,7 +114,7 @@
       </div>
 
       <el-empty
-        v-else-if="!loading && !sessionPending"
+        v-else-if="(listConfirmed || !loading) && !sessionPending"
         :description="listError || (canRead ? '还没有角色，快去创建吧！' : '无权读取角色列表')"
       />
     </div>
@@ -240,9 +240,10 @@ const { user } = storeToRefs(sessionStore)
 const router = useRouter()
 
 const profiles = ref<Profile[]>([])
-const pagination = useCursorPagination<Profile>(20)
+const pagination = useCursorPagination<Profile>()
 const limit = pagination.limit
 const loading = ref(false)
+const listConfirmed = ref(false)
 const listError = ref('')
 let listRequest = 0
 
@@ -492,6 +493,7 @@ async function fetchProfiles() {
     const res = await getProfiles(params)
     if (!current()) return
     profiles.value = res.data.items
+    listConfirmed.value = true
     pagination.setPageData(res.data)
   } catch {
     if (!current()) return
@@ -502,26 +504,42 @@ async function fetchProfiles() {
   }
 }
 
-async function handleNextPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToNextPage(async (cursor, pageLimit) => {
-    const params = { cursor, limit: pageLimit }
-    const res = await getProfiles(params)
-    profiles.value = res.data.items
-    return res.data
-  })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+async function changePage(direction: 'next' | 'prev') {
+  if (!canRead.value) return
+  const actor = `${sessionStore.generation}:${sessionStore.user?.id ?? ''}`
+  const request = listRequest
+  if (
+    !(await viewer.allowChange()) ||
+    viewer.busy.value ||
+    request !== listRequest ||
+    actor !== `${sessionStore.generation}:${sessionStore.user?.id ?? ''}` ||
+    !canRead.value
+  )
+    return
+  const active = viewer.snapshot()
+  const current = () => active() && request === listRequest && canRead.value
+  const fetchPage = direction === 'next' ? pagination.goToNextPage : pagination.goToPrevPage
+  try {
+    const response = await fetchPage(async (cursor, pageLimit) => {
+      const res = await getProfiles({ cursor, limit: pageLimit })
+      return res.data
+    }, current)
+    if (!response || !current()) return
+    profiles.value = response.items
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch {
+    if (!current()) return
+    listError.value = '加载角色失败'
+    ElMessage.error(listError.value)
+  }
 }
 
-async function handlePrevPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToPrevPage(async (cursor, pageLimit) => {
-    const params = { cursor, limit: pageLimit }
-    const res = await getProfiles(params)
-    profiles.value = res.data.items
-    return res.data
-  })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+function handleNextPage() {
+  return changePage('next')
+}
+
+function handlePrevPage() {
+  return changePage('prev')
 }
 
 async function handlePageSizeChange(value: number) {
@@ -647,11 +665,12 @@ watch(
   { immediate: true },
 )
 watch(
-  [() => sessionStore.user?.id, canRead],
+  [() => `${sessionStore.generation}:${sessionStore.user?.id ?? ''}`, canRead],
   ([id, allowed], previous) => {
     if (previous && (previous[0] !== id || !allowed)) {
       showPreviewDialog.value = false
       selectedProfile.value = null
+      listConfirmed.value = false
       profiles.value = []
     }
     if (allowed) void refreshFirstPage()

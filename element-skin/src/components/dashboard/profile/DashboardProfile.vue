@@ -43,7 +43,25 @@
         </div>
       </el-alert>
 
-      <el-form class="profile-form" label-width="120px" :model="form" label-position="left">
+      <el-alert
+        v-if="refreshError"
+        class="mb-5"
+        type="warning"
+        :title="refreshError"
+        :closable="false"
+        show-icon
+      />
+      <UiButton v-if="refreshError" class="mb-5" :loading="refreshing" @click="reloadAccount"
+        >重新加载</UiButton
+      >
+
+      <el-form
+        :disabled="formBlocked"
+        class="profile-form"
+        label-width="120px"
+        :model="form"
+        label-position="left"
+      >
         <el-form-item label="邮箱">
           <div class="flex w-full min-w-0 items-center gap-3">
             <el-input class="min-w-0 flex-1" :model-value="user?.email || ''" disabled />
@@ -53,21 +71,29 @@
               variant="secondary"
               :icon="Message"
               v-if="canUpdateOwnAccount"
-              @click="showEmailChangeDialog = true"
+              :disabled="formBlocked"
+              @click="openEmailChange"
             >
               重设邮箱
             </UiButton>
           </div>
         </el-form-item>
         <el-form-item label="用户名">
-          <el-input v-model="form.display_name" placeholder="请输入用户名" />
+          <el-input
+            v-model="form.display_name"
+            :disabled="formBlocked || !canUpdateOwnAccount"
+            placeholder="请输入用户名"
+          />
         </el-form-item>
 
-        <el-divider content-position="left" class="form-divider password-divider"
+        <el-divider
+          v-if="canChangeOwnPassword"
+          content-position="left"
+          class="form-divider password-divider"
           >修改密码</el-divider
         >
 
-        <el-form-item label="旧密码">
+        <el-form-item v-if="canChangeOwnPassword" label="旧密码">
           <el-input
             type="password"
             v-model="form.old_password"
@@ -75,7 +101,7 @@
             show-password
           />
         </el-form-item>
-        <el-form-item label="新密码">
+        <el-form-item v-if="canChangeOwnPassword" label="新密码">
           <el-input
             type="password"
             v-model="form.new_password"
@@ -83,7 +109,7 @@
             show-password
           />
         </el-form-item>
-        <el-form-item label="确认新密码">
+        <el-form-item v-if="canChangeOwnPassword" label="确认新密码">
           <el-input
             type="password"
             v-model="form.confirm_password"
@@ -107,6 +133,9 @@
             hover-effect
             variant="primary"
             :icon="Check"
+            v-if="canUpdateOwnAccount || canChangeOwnPassword"
+            :disabled="formBlocked"
+            :loading="saving"
             @click="updateProfile"
             size="large"
           >
@@ -114,7 +143,8 @@
           </UiButton>
           <el-button
             type="danger"
-            @click="showDeleteDialog = true"
+            :disabled="formBlocked"
+            @click="openDeleteAccount"
             size="large"
             v-if="canDeleteOwnAccount"
           >
@@ -129,6 +159,7 @@
       v-if="canUpdateOwnAccount"
       v-model="showEmailChangeDialog"
       @changed="handleEmailChanged"
+      @busy-change="emailBusy = $event"
     />
 
     <!-- 注销账号确认对话框 -->
@@ -137,7 +168,6 @@
       title="确认注销账号"
       :close-on-click-modal="false"
       :busy="deletingAccount"
-      @closed="deleteConfirmText = ''"
     >
       <el-alert
         title="警告：该操作不可逆！"
@@ -160,7 +190,7 @@
         <el-button
           type="danger"
           @click="confirmDeleteAccount"
-          :disabled="deleteConfirmText !== '注销账号'"
+          :disabled="deleteConfirmText !== '注销账号' || blocked"
           :loading="deletingAccount"
         >
           <el-icon><Delete /></el-icon>
@@ -175,63 +205,50 @@
 import UiButton from '@/components/ui/UiButton.vue'
 import PageContainer from '@/components/common/PageContainer.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ref, computed, watch } from 'vue'
 import { Clock, Check, Delete, Message } from '@element-plus/icons-vue'
 import { useAvatar } from '@/composables/useAvatar'
-import { changePassword, patchMe, deleteMe } from '@/api/me'
 import { isEasterEggDisabled, setEasterEggDisabled } from '@/easter-eggs'
 import UiCard from '@/components/ui/UiCard.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import EmailChangeDialog from './EmailChangeDialog.vue'
 import { useSessionStore } from '@/stores/session'
 import { storeToRefs } from 'pinia'
-import { getErrorMessage } from '@/utils/error'
+import { useProfileManagement } from './useProfileManagement'
 
 const { currentAvatarImg: customAvatar } = useAvatar()
 
 const sessionStore = useSessionStore()
 const { user } = storeToRefs(sessionStore)
-const { fetchMe } = sessionStore
 
-const router = useRouter()
-const form = ref({
-  display_name: '',
-  old_password: '',
-  new_password: '',
-  confirm_password: '',
-})
-const showDeleteDialog = ref(false)
-const showEmailChangeDialog = ref(false)
-const deleteConfirmText = ref('')
-const deletingAccount = ref(false)
-onBeforeUnmount(() => {
-  deleteConfirmText.value = ''
-})
+const {
+  form,
+  formBlocked,
+  blocked,
+  saving,
+  deletingAccount,
+  refreshing,
+  refreshError,
+  showDeleteDialog,
+  showEmailChangeDialog,
+  deleteConfirmText,
+  emailBusy,
+  canUpdateOwnAccount,
+  canChangeOwnPassword,
+  canDeleteOwnAccount,
+  updateProfile,
+  openEmailChange,
+  openDeleteAccount,
+  handleEmailChanged,
+  reloadAccount,
+  confirmDeleteAccount,
+} = useProfileManagement()
 const disableEasterEgg = ref(isEasterEggDisabled())
 
 const emailInitial = computed(() => {
   const email = user.value?.email || user.value?.display_name || 'U'
   return email.charAt(0).toUpperCase()
 })
-const canDeleteOwnAccount = computed(
-  () => !(user.value?.permissions || []).includes('account.delete.any'),
-)
-const canUpdateOwnAccount = computed(() =>
-  (user.value?.permissions || []).includes('account.update.self'),
-)
-
-watch(
-  () => user.value,
-  (newUser) => {
-    if (newUser) {
-      form.value.display_name = newUser.display_name || ''
-    }
-  },
-  { immediate: true, deep: true },
-)
-
 watch(disableEasterEgg, (disabled) => setEasterEggDisabled(disabled))
 
 function getUserBanStatus() {
@@ -261,62 +278,6 @@ function formatBanUntilTime() {
   if (!user.value?.banned_until) return ''
   const until = new Date(user.value.banned_until)
   return until.toLocaleString('zh-CN')
-}
-
-async function updateProfile() {
-  try {
-    if (form.value.new_password) {
-      if (!form.value.old_password) {
-        ElMessage.error('请输入旧密码')
-        return
-      }
-      if (form.value.new_password !== form.value.confirm_password) {
-        ElMessage.error('两次输入的新密码不一致')
-        return
-      }
-
-      await changePassword({
-        old_password: form.value.old_password,
-        new_password: form.value.new_password,
-      })
-
-      ElMessage.success('密码修改成功')
-      form.value.old_password = ''
-      form.value.new_password = ''
-      form.value.confirm_password = ''
-    }
-
-    const payload = {
-      display_name: form.value.display_name,
-    }
-    await patchMe(payload)
-    ElMessage.success('信息修改成功')
-    fetchMe()
-  } catch (e: unknown) {
-    ElMessage.error('保存失败: ' + getErrorMessage(e, '保存失败'))
-  }
-}
-
-async function handleEmailChanged() {
-  await fetchMe()
-}
-
-async function confirmDeleteAccount() {
-  if (deletingAccount.value || deleteConfirmText.value !== '注销账号') return
-  deletingAccount.value = true
-  try {
-    await deleteMe()
-  } catch (e: unknown) {
-    ElMessage.error('注销失败: ' + getErrorMessage(e, '注销失败'))
-    return
-  } finally {
-    deletingAccount.value = false
-  }
-  showDeleteDialog.value = false
-  deleteConfirmText.value = ''
-  sessionStore.clearSession()
-  ElMessage.success('账号已注销')
-  await router.replace('/')
 }
 </script>
 

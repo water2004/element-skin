@@ -1,11 +1,15 @@
-import { createApp, h, nextTick, ref } from 'vue'
+import { createApp, h, nextTick } from 'vue'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ExternalIdentity, IdentityProvider, User } from '@/api/types'
+import type { User } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
 import DashboardIdentities from '../DashboardIdentities.vue'
+import {
+  externalIdentity as identity,
+  identityProvider as provider,
+} from './fixtures/identityManagement'
 
 const identityApiMocks = vi.hoisted(() => ({
   deleteExternalIdentity: vi.fn(),
@@ -20,36 +24,6 @@ const officialApiMocks = vi.hoisted(() => ({
 
 vi.mock('@/api/identity', () => identityApiMocks)
 vi.mock('@/api/official-profiles', () => officialApiMocks)
-
-const provider: IdentityProvider = {
-  id: 'microsoft-provider',
-  name: 'Microsoft',
-  adapter: 'microsoft',
-  icon_url: '',
-  login_enabled: true,
-  link_enabled: true,
-}
-const identity: ExternalIdentity = {
-  id: 'identity-1',
-  provider_id: provider.id,
-  provider_name: provider.name,
-  provider_adapter: provider.adapter,
-  provider_icon_url: '',
-  provider_enabled: true,
-  provider_link_enabled: true,
-  subject: 'microsoft-subject',
-  label: '主要账户',
-  email: 'user@example.com',
-  email_verified: true,
-  display_name: 'Microsoft User',
-  avatar_url: '',
-  created_at: 1000,
-  updated_at: 1000,
-  last_login_at: 1000,
-  authorization_status: 'active',
-  last_refresh_at: 1000,
-  last_refresh_error_at: null,
-}
 
 beforeEach(() => {
   vi.clearAllMocks()

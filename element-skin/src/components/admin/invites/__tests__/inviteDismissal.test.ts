@@ -1,3 +1,7 @@
+import { createPinia } from 'pinia'
+import { useSessionStore } from '@/stores/session'
+import type { User } from '@/api/types'
+import { dialogFlowPermissions } from '@/components/common/__tests__/fixtures/dialogFlows'
 import { createApp, nextTick } from 'vue'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +23,8 @@ vi.mock('@/api/admin/invites', () => api)
 
 type Page = typeof inviteDraft & {
   inviteDialogVisible: boolean
+  invites: Array<{ code: string }>
+  deleteInvite: (invite: { code: string }) => Promise<void>
   creating: boolean
   showInviteDialog: () => void
   confirmCreateInvite: () => Promise<void>
@@ -48,7 +54,9 @@ async function flushUI() {
 async function mountPage() {
   const host = document.createElement('div')
   document.body.append(host)
-  const app = createApp(AdminInviteList).use(ElementPlus)
+  const pinia = createPinia()
+  const app = createApp(AdminInviteList).use(pinia).use(ElementPlus)
+  useSessionStore(pinia).user = { id: 'admin', permissions: [...dialogFlowPermissions] } as User
   app.mount(host)
   cleanup.push(() => {
     app.unmount()
@@ -90,6 +98,30 @@ function expectClean(page: Page) {
 }
 
 describe('administrator invite dismissal', () => {
+  it('distinguishes delete cancellation from a rejected delete and suppresses duplicate confirmations', async () => {
+    api.getAdminInvites.mockResolvedValue({
+      data: { ...emptyInvites.data, items: [createResult.data] },
+    })
+    const page = await mountPage()
+    page.inviteDialogVisible = false
+    const invite = page.invites[0]!
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    await page.deleteInvite(invite)
+    expect(api.deleteAdminInvite).not.toHaveBeenCalled()
+    expect(ElMessage.error).not.toHaveBeenCalled()
+    const pending = deferred<'confirm'>()
+    confirm.mockReturnValueOnce(pending.promise)
+    api.deleteAdminInvite.mockRejectedValueOnce(new Error('delete failed'))
+    const first = page.deleteInvite(invite)
+    await page.deleteInvite(invite)
+    pending.resolve('confirm')
+    await first
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(api.deleteAdminInvite).toHaveBeenCalledExactlyOnceWith(invite.code)
+    expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith('delete failed')
+    expect(page.invites.map((item) => item.code)).toEqual([invite.code])
+  })
+
   it.each(['mask', 'escape', 'cancel', 'close'] as const)(
     'clears immediately on %s without a discard prompt or write',
     async (via) => {

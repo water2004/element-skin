@@ -1,3 +1,4 @@
+import { defaultBanHours } from './userListDisplay'
 import { computed, ref, watch, type Ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api/admin/users'
@@ -23,13 +24,13 @@ export function useAdminUserDetail(options: Options) {
   const detailLoading = ref(false)
   const userProfiles = ref<Profile[]>([])
   const profilesLoading = ref(false)
-  const profilesPagination = useCursorPagination<Profile>(20)
+  const profilesPagination = useCursorPagination<Profile>()
   const resetPasswordDialogVisible = ref(false)
   const resetPasswordForm = ref({ new_password: '', confirm_password: '' })
   const banDialogVisible = ref(false)
   const banDurationType = ref('preset')
-  const banPresetDuration = ref(24)
-  const banCustomHours = ref(24)
+  const banPresetDuration = ref(defaultBanHours)
+  const banCustomHours = ref(defaultBanHours)
   const banReason = ref('')
   const activePermission = ref('')
   const activeCommand = ref('')
@@ -84,8 +85,8 @@ export function useAdminUserDetail(options: Options) {
 
   function resetBan() {
     banDurationType.value = 'preset'
-    banPresetDuration.value = 24
-    banCustomHours.value = 24
+    banPresetDuration.value = defaultBanHours
+    banCustomHours.value = defaultBanHours
     banReason.value = ''
     banDirty.capture()
   }
@@ -174,26 +175,26 @@ export function useAdminUserDetail(options: Options) {
     const request = ++profileRead
     const active = () => current() && request === profileRead
     profilesLoading.value = true
-    const stale = Symbol('stale profile page')
-    async function read(cursor: string | null, limit: number) {
-      const res = await api.getUserProfiles(id!, { cursor, limit })
-      if (!active()) throw stale
-      userProfiles.value = res.data.items
-      return res.data
-    }
+    const read = async (cursor: string | null, limit: number) =>
+      (await api.getUserProfiles(id, { cursor, limit })).data
     try {
-      if (direction === 'next') await profilesPagination.goToNextPage(read)
-      else if (direction === 'prev') await profilesPagination.goToPrevPage(read)
-      else {
+      if (direction) {
+        const move =
+          direction === 'next' ? profilesPagination.goToNextPage : profilesPagination.goToPrevPage
+        const page = await move(read, active)
+        if (page && active()) userProfiles.value = page.items
+      } else {
         const page = await read(
           profilesPagination.currentCursor.value,
           profilesPagination.limit.value,
         )
-        if (active()) profilesPagination.setPageData(page)
+        if (active()) {
+          profilesPagination.setPageData(page)
+          userProfiles.value = page.items
+        }
       }
     } catch (error) {
-      if (active() && error !== stale)
-        ElMessage.error(getErrorMessage(error, '无法加载用户角色列表'))
+      if (active()) ElMessage.error(getErrorMessage(error, '无法加载用户角色列表'))
     } finally {
       if (active()) profilesLoading.value = false
     }

@@ -11,7 +11,7 @@ describe('appStorage', () => {
   it('returns exact site defaults and persists site settings', () => {
     expect(appStorage.siteSettings.getSiteName()).toBe('皮肤站')
     expect(appStorage.siteSettings.getSiteSubtitle()).toBe(
-      '简洁、高效、现代的 Minecraft 皮肤 management 站',
+      '简洁、高效、现代的 Minecraft 皮肤管理站',
     )
     expect(appStorage.siteSettings.getEnableSkinLibrary()).toBe(true)
 

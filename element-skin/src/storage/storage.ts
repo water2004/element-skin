@@ -1,10 +1,10 @@
-import { normalizePageSize } from './pageSize'
+import { DEFAULT_PAGE_SIZE, normalizePageSize } from './pageSize'
 import { THEME_STORAGE_KEY, themeStorage } from './appearance'
 
 export type { ColorTheme } from './appearance'
 
 const SITE_NAME_FALLBACK = '皮肤站'
-const SITE_SUBTITLE_FALLBACK = '简洁、高效、现代的 Minecraft 皮肤 management 站'
+const SITE_SUBTITLE_FALLBACK = '简洁、高效、现代的 Minecraft 皮肤管理站'
 
 const localStorageKeys = {
   siteName: 'site_name_cache',
@@ -96,7 +96,7 @@ export const appStorage = {
   theme: themeStorage,
 
   pageSize: {
-    get(fallback = 20): number {
+    get(fallback = DEFAULT_PAGE_SIZE): number {
       const value = getString('local', localStorageKeys.pageSize)
       return normalizePageSize(value, fallback)
     },

@@ -8,6 +8,7 @@
       <template #icon><PictureFilled /></template>
       <template #actions>
         <el-upload
+          v-if="actor.can('homepage_media.create.any')"
           action="#"
           :http-request="uploadImage"
           :show-file-list="false"
@@ -17,6 +18,7 @@
           <el-button :icon="Upload" size="large" :disabled="busy">上传图片</el-button>
         </el-upload>
         <el-upload
+          v-if="actor.can('homepage_media.create.any')"
           action="#"
           :http-request="uploadPanorama"
           :show-file-list="false"
@@ -25,7 +27,7 @@
         >
           <el-button :icon="Box" size="large" :disabled="busy">上传 Panorama</el-button>
         </el-upload>
-        <ActionBar align="start" label="配置更改">
+        <ActionBar v-if="canEdit" align="start" label="配置更改">
           <el-button size="large" :disabled="busy || !hasChanges" @click="discardChanges">
             放弃更改
           </el-button>
@@ -60,6 +62,9 @@
       保存未完成，已成功的部分不会回滚。可重试剩余更改；“放弃更改”只丢弃未保存部分。
     </p>
 
+    <p v-if="readFailed" role="alert">
+      首页媒体读取失败。<el-button link @click="fetchItems()">重试加载</el-button>
+    </p>
     <TransitionGroup name="media-grid" tag="div" class="media-list" v-loading="loading">
       <HomepageMediaCard
         v-for="item in items"
@@ -67,6 +72,8 @@
         :item="item"
         :preview-url="previewUrl(item)"
         :dirty="isItemDirty(item.id)"
+        :can-edit="canEdit"
+        :can-remove="actor.can('homepage_media.delete.any')"
         :disabled="busy"
         :dragging="draggingId === item.id"
         :drag-over="dragOverId === item.id && draggingId !== item.id"
@@ -81,7 +88,10 @@
         @dragend="endDrag"
       />
 
-      <div v-if="items.length === 0 && !loading" class="py-10">
+      <div
+        v-if="items.length === 0 && !loading && !readFailed && actor.can('homepage_media.read.any')"
+        class="py-10"
+      >
         <el-empty description="暂无首页媒体" />
       </div>
     </TransitionGroup>
@@ -99,7 +109,7 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadRequestOptions } from 'element-plus'
 import { Box, Check, PictureFilled, Upload } from '@element-plus/icons-vue'
@@ -126,6 +136,12 @@ import DirtyTag from '@/components/common/DirtyTag.vue'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 import { getErrorMessage } from '@/utils/error'
 
+import { useActorScope } from '@/composables/useActorScope'
+
+const actor = useActorScope()
+const canEdit = computed(() => actor.can('homepage_media.update.any'))
+const readFailed = ref(false)
+let confirming = false
 const items = ref<HomepageMedia[]>([])
 const savedItems = ref<HomepageMedia[]>([])
 const loading = ref(false)
@@ -133,7 +149,7 @@ const saving = ref(false)
 const resourceBusy = ref(false)
 const saveIncomplete = ref(false)
 const writeBusy = computed(() => saving.value || resourceBusy.value)
-const busy = computed(() => loading.value || writeBusy.value)
+const busy = computed(() => loading.value || writeBusy.value || readFailed.value)
 const detailVisible = ref(false)
 const selectedId = ref<string | null>(null)
 const {
@@ -152,7 +168,7 @@ const hasChanges = computed(
   () => homepageMediaSnapshot(items.value) !== homepageMediaSnapshot(savedItems.value),
 )
 const savedById = computed(() => new Map(savedItems.value.map((item) => [item.id, item])))
-useUnsavedChangesGuard({ dirty: hasChanges, busy: writeBusy })
+useUnsavedChangesGuard({ context: actor.key, dirty: hasChanges, busy: writeBusy })
 
 function discardChanges() {
   if (busy.value) return
@@ -162,24 +178,31 @@ function discardChanges() {
 }
 
 function toggleEnabled(item: HomepageMedia) {
-  if (!busy.value) item.enabled = !item.enabled
+  if (canEdit.value && !busy.value) item.enabled = !item.enabled
 }
 
 function previewUrl(item: HomepageMedia) {
   return homepageMediaPreviewUrl(item, import.meta.env.BASE_URL)
 }
 
-async function fetchItems() {
+async function fetchItems(afterWrite = false) {
+  if (!actor.can('homepage_media.read.any') || loading.value) return
+  const current = actor.capture()
   loading.value = true
   try {
     const res = await listHomepageMedia()
+    if (!current()) return
+    readFailed.value = false
     const normalized = res.data.items.map(normalizeHomepageMedia)
     items.value = cloneHomepageMediaItems(normalized)
     savedItems.value = cloneHomepageMediaItems(normalized)
   } catch {
-    ElMessage.error('获取首页媒体失败')
+    if (!current()) return
+    readFailed.value = true
+    if (afterWrite) ElMessage.warning('操作已成功，首页媒体刷新失败')
+    else ElMessage.error('获取首页媒体失败')
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -190,46 +213,44 @@ function isItemDirty(id: string) {
 }
 
 function openDetails(item: HomepageMedia) {
-  if (busy.value || consumeSuppressedClick()) return
+  if (!canEdit.value || busy.value || consumeSuppressedClick()) return
   selectedId.value = item.id
   detailVisible.value = true
 }
 
 function updateSelectedItem(updated: HomepageMedia) {
-  if (busy.value) return
+  if (!canEdit.value || busy.value) return
   const item = items.value.find((candidate) => candidate.id === updated.id)
   if (item) Object.assign(item, normalizeHomepageMedia(updated))
 }
 
-async function uploadImage({ file }: UploadRequestOptions) {
-  if (!canRunResourceAction()) return
-  resourceBusy.value = true
-  const formData = new FormData()
-  formData.append('file', file)
-  try {
-    await uploadHomepageImage(formData)
-    ElMessage.success('图片已上传')
-    await fetchItems()
-  } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '上传失败'))
-  } finally {
-    resourceBusy.value = false
-  }
+function uploadImage(options: UploadRequestOptions) {
+  return upload(options, uploadHomepageImage, '图片已上传')
 }
 
-async function uploadPanorama({ file }: UploadRequestOptions) {
-  if (!canRunResourceAction()) return
+function uploadPanorama(options: UploadRequestOptions) {
+  return upload(options, uploadHomepagePanorama, 'Panorama 已上传')
+}
+
+async function upload(
+  { file }: UploadRequestOptions,
+  send: typeof uploadHomepageImage,
+  success: string,
+) {
+  if (!actor.can('homepage_media.create.any') || !canRunResourceAction()) return
+  const current = actor.capture()
   resourceBusy.value = true
   const formData = new FormData()
   formData.append('file', file)
   try {
-    await uploadHomepagePanorama(formData)
-    ElMessage.success('Panorama 已上传')
-    await fetchItems()
-  } catch (e: unknown) {
-    ElMessage.error(getErrorMessage(e, '上传失败'))
+    await send(formData)
+    if (!current()) return
+    ElMessage.success(success)
+    await fetchItems(true)
+  } catch (error) {
+    if (current()) ElMessage.error(getErrorMessage(error, '上传失败'))
   } finally {
-    resourceBusy.value = false
+    if (current()) resourceBusy.value = false
   }
 }
 
@@ -241,30 +262,37 @@ function canRunResourceAction() {
 }
 
 async function saveChanges() {
-  if (busy.value || !hasChanges.value) return
+  if (!canEdit.value || busy.value || !hasChanges.value) return
+  const current = actor.capture()
   endDrag()
   saving.value = true
   try {
-    savedItems.value = await saveHomepageMediaChanges(items.value, savedItems.value, {
+    const saved = await saveHomepageMediaChanges(items.value, savedItems.value, {
+      current,
       onProgress: (acknowledged) => {
         savedItems.value = acknowledged
       },
     })
+    if (!current()) return
+    savedItems.value = saved
     saveIncomplete.value = false
     ElMessage.success('配置已保存')
   } catch (e: unknown) {
+    if (!current()) return
     saveIncomplete.value = true
     ElMessage.error('保存未完成：' + getErrorMessage(e, '请重试'))
   } finally {
-    saving.value = false
+    if (current()) saving.value = false
   }
 }
 
 async function remove(item: HomepageMedia) {
-  if (!canRunResourceAction()) return
+  if (!actor.can('homepage_media.delete.any') || !canRunResourceAction()) return
+  const current = actor.capture()
   resourceBusy.value = true
   try {
     try {
+      confirming = true
       await ElMessageBox.confirm(
         `确定删除首页媒体“${item.title}”吗？此操作立即生效，无法通过放弃配置恢复。`,
         '删除媒体',
@@ -278,17 +306,47 @@ async function remove(item: HomepageMedia) {
     } catch {
       return
     }
+    if (!current() || !items.value.some((row) => row.id === item.id)) return
+    confirming = false
     await deleteHomepageMedia(item.id)
+    if (!current()) return
     ElMessage.success('已删除')
-    await fetchItems()
+    await fetchItems(true)
   } catch (error: unknown) {
-    ElMessage.error(getErrorMessage(error, '删除媒体失败'))
+    if (current()) ElMessage.error(getErrorMessage(error, '删除媒体失败'))
   } finally {
-    resourceBusy.value = false
+    if (current()) {
+      confirming = false
+      resourceBusy.value = false
+    }
   }
 }
 
-onMounted(fetchItems)
+function clearPage() {
+  if (confirming) ElMessageBox.close()
+  confirming = false
+  endDrag()
+  detailVisible.value = false
+  selectedId.value = null
+  items.value = []
+  savedItems.value = []
+  readFailed.value =
+    loading.value =
+    saving.value =
+    resourceBusy.value =
+    saveIncomplete.value =
+      false
+}
+watch(
+  actor.key,
+  () => {
+    clearPage()
+    void fetchItems()
+  },
+  { flush: 'sync' },
+)
+onBeforeUnmount(clearPage)
+onMounted(() => fetchItems())
 </script>
 
 <style scoped>

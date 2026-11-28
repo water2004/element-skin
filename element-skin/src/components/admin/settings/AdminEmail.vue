@@ -29,13 +29,17 @@
             size="small"
             @click="saveSettings"
             :loading="saving"
-            :disabled="loading"
+            :disabled="loading || !smtpReady || !canEdit"
             >保存配置</el-button
           >
         </div>
       </template>
 
-      <el-form label-position="top" :model="emailSettings" :disabled="loading || saving">
+      <el-form
+        label-position="top"
+        :model="emailSettings"
+        :disabled="loading || saving || !smtpReady || !canEdit"
+      >
         <div class="py-2">
           <div
             class="text-sm font-semibold text-[var(--color-text-light)] mb-5 pl-3 border-l-4 border-l-[var(--el-color-primary)]"
@@ -152,7 +156,7 @@
             type="primary"
             size="small"
             :loading="policySaving"
-            :disabled="loading"
+            :disabled="loading || !policyReady || !canEdit"
             @click="saveEmailSuffixPolicy"
           >
             保存策略
@@ -160,7 +164,7 @@
         </div>
       </template>
 
-      <el-form label-position="top" :disabled="loading || policySaving">
+      <el-form label-position="top" :disabled="loading || policySaving || !policyReady || !canEdit">
         <el-form-item label="名单模式">
           <el-radio-group v-model="emailSuffixPolicy.mode">
             <el-radio-button value="disabled">关闭名单过滤</el-radio-button>
@@ -240,7 +244,7 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { ref, onMounted, reactive, computed } from 'vue'
+import { ref, onMounted, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Message, Postcard, Filter } from '@element-plus/icons-vue'
 import {
@@ -257,7 +261,12 @@ import DirtyFormItem from '@/components/common/DirtyFormItem.vue'
 import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 
-const emailSettings = reactive({
+import { useActorScope } from '@/composables/useActorScope'
+const actor = useActorScope()
+const canEdit = computed(() => actor.can('site_settings.update.any'))
+const smtpReady = ref(false)
+const policyReady = ref(false)
+const defaultEmail = () => ({
   email_verify_enabled: false,
   email_verify_ttl: 300,
   smtp_host: '',
@@ -268,6 +277,7 @@ const emailSettings = reactive({
   smtp_sender: '',
 })
 
+const emailSettings = reactive(defaultEmail())
 const saving = ref(false)
 const policySaving = ref(false)
 const loading = ref(false)
@@ -285,6 +295,7 @@ const policyDirty = useDirtySnapshot(computed(() => emailSuffixPolicy))
 const hasSettingsChanges = settingsDirty.hasChanges
 const hasPolicyChanges = policyDirty.hasChanges
 const { confirmReload } = useUnsavedChangesGuard({
+  context: actor.key,
   dirty: computed(
     () =>
       hasSettingsChanges.value ||
@@ -296,30 +307,31 @@ const { confirmReload } = useUnsavedChangesGuard({
 })
 
 async function reloadSettings() {
-  if (!loading.value && (await confirmReload())) await loadSettings()
+  const current = actor.capture()
+  if (!loading.value && (await confirmReload()) && current()) await loadSettings()
 }
 
 async function loadSettings() {
+  if (loading.value || isSaving.value || !actor.can('site_settings.read.any')) return
+  const current = actor.capture()
   loading.value = true
-  try {
-    const [settingsResponse, policyResponse] = await Promise.all([
-      getAdminSettingsGroup('email'),
-      getAdminEmailSuffixPolicy(),
-    ])
-    if (settingsResponse.data) {
-      Object.assign(emailSettings, settingsResponse.data)
-      emailSettings.smtp_password = '' // Don't show password
-    }
-    Object.assign(emailSuffixPolicy, policyResponse.data)
-    allowlistDraft.value = ''
-    denylistDraft.value = ''
+  const [smtp, policy] = await Promise.allSettled([
+    getAdminSettingsGroup('email'),
+    getAdminEmailSuffixPolicy(),
+  ])
+  if (!current()) return
+  if (smtp.status === 'fulfilled') {
+    Object.assign(emailSettings, smtp.value.data, { smtp_password: '' })
+    smtpReady.value = true
     settingsDirty.capture()
+  } else ElMessage.error('加载邮件设置失败')
+  if (policy.status === 'fulfilled') {
+    Object.assign(emailSuffixPolicy, policy.value.data)
+    allowlistDraft.value = denylistDraft.value = ''
+    policyReady.value = true
     policyDirty.capture()
-  } catch {
-    ElMessage.error('加载邮件设置失败')
-  } finally {
-    loading.value = false
-  }
+  } else ElMessage.error('加载邮箱后缀策略失败')
+  loading.value = false
 }
 
 function normalizeSuffix(value: string) {
@@ -328,7 +340,7 @@ function normalizeSuffix(value: string) {
 }
 
 function addSuffix(list: 'allowlist' | 'denylist') {
-  if (loading.value || policySaving.value) return
+  if (!canEdit.value || !policyReady.value || loading.value || policySaving.value) return
   const draft = list === 'allowlist' ? allowlistDraft : denylistDraft
   const suffix = normalizeSuffix(draft.value)
   if (!/^@[^\s@]+\.[^\s@]+$/.test(suffix)) {
@@ -345,16 +357,17 @@ function addSuffix(list: 'allowlist' | 'denylist') {
 }
 
 function removeSuffix(list: 'allowlist' | 'denylist', suffix: string) {
-  if (loading.value || policySaving.value) return
+  if (!canEdit.value || !policyReady.value || loading.value || policySaving.value) return
   emailSuffixPolicy[list] = emailSuffixPolicy[list].filter((item) => item !== suffix)
 }
 
 async function saveEmailSuffixPolicy() {
-  if (loading.value || policySaving.value) return
+  if (!canEdit.value || !policyReady.value || loading.value || policySaving.value) return
   if (emailSuffixPolicy.mode === 'allowlist' && emailSuffixPolicy.allowlist.length === 0) {
     ElMessage.warning('启用白名单前至少需要添加一个邮箱后缀')
     return
   }
+  const current = actor.capture()
   policySaving.value = true
   try {
     await putAdminEmailSuffixPolicy({
@@ -362,31 +375,59 @@ async function saveEmailSuffixPolicy() {
       allowlist: [...emailSuffixPolicy.allowlist],
       denylist: [...emailSuffixPolicy.denylist],
     })
-    ElMessage.success('邮箱后缀策略已保存')
-    const response = await getAdminEmailSuffixPolicy()
-    Object.assign(emailSuffixPolicy, response.data)
+    if (!current()) return
     policyDirty.capture()
+    ElMessage.success('邮箱后缀策略已保存')
+    try {
+      const response = await getAdminEmailSuffixPolicy()
+      if (!current()) return
+      Object.assign(emailSuffixPolicy, response.data)
+      policyDirty.capture()
+    } catch {
+      if (current()) {
+        policyReady.value = false
+        ElMessage.warning('策略已保存，读取最新策略失败，请重新加载')
+      }
+    }
   } catch {
-    ElMessage.error('保存邮箱后缀策略失败')
+    if (current()) ElMessage.error('保存邮箱后缀策略失败')
   } finally {
-    policySaving.value = false
+    if (current()) policySaving.value = false
   }
 }
 
 async function saveSettings() {
-  if (loading.value || saving.value) return
+  if (!canEdit.value || !smtpReady.value || loading.value || saving.value) return
+  const current = actor.capture()
   saving.value = true
   try {
-    await saveAdminSettingsGroup('email', emailSettings)
+    await saveAdminSettingsGroup('email', { ...emailSettings })
+    if (!current()) return
     ElMessage.success('设置已保存')
     emailSettings.smtp_password = '' // Clear password field after save
     settingsDirty.capture()
   } catch {
-    ElMessage.error('保存失败')
+    if (current()) ElMessage.error('保存失败')
   } finally {
-    saving.value = false
+    if (current()) saving.value = false
   }
 }
 
+watch(
+  actor.key,
+  () => {
+    Object.assign(emailSettings, defaultEmail())
+    Object.assign(emailSuffixPolicy, { mode: 'disabled', allowlist: [], denylist: [] })
+    allowlistDraft.value = denylistDraft.value = ''
+    settingsDirty.reset()
+    policyDirty.reset()
+    loading.value = saving.value = policySaving.value = smtpReady.value = policyReady.value = false
+    void loadSettings()
+  },
+  { flush: 'sync' },
+)
+onBeforeUnmount(() => {
+  emailSettings.smtp_password = ''
+})
 onMounted(loadSettings)
 </script>

@@ -17,7 +17,7 @@
 
     <div
       class="min-h-[400px]"
-      v-loading="loading || sessionPending"
+      v-loading="(loading && !listConfirmed) || sessionPending"
       element-loading-background="transparent"
     >
       <div
@@ -38,7 +38,7 @@
       </div>
 
       <el-empty
-        v-else-if="!loading && !sessionPending"
+        v-else-if="(listConfirmed || !loading) && !sessionPending"
         :description="listError || (canRead ? '还没有纹理，快去上传吧！' : '无权读取衣柜')"
       />
     </div>
@@ -149,6 +149,7 @@ const fetchUserProfiles = async () => {
     let cursor: string | undefined
     do {
       const res = await getProfiles({ limit: 100, ...(cursor ? { cursor } : {}) })
+      if (generation !== profilesGeneration || !canApply.value) return
       all.push(...res.data.items)
       if (!res.data.has_next) break
       const next = res.data.next_cursor
@@ -168,9 +169,10 @@ const fetchUserProfiles = async () => {
 }
 
 const textures = ref<Texture[]>([])
-const pagination = useCursorPagination<Texture>(20)
+const pagination = useCursorPagination<Texture>()
 const limit = pagination.limit
 const loading = ref(false)
+const listConfirmed = ref(false)
 const listError = ref('')
 let listRequest = 0
 const showDetailDialog = ref(false)
@@ -308,6 +310,7 @@ async function fetchTextures() {
     const res = await getTextures(params)
     if (!current()) return
     textures.value = res.data.items
+    listConfirmed.value = true
     pagination.setPageData(res.data)
   } catch {
     if (!current()) return
@@ -318,26 +321,42 @@ async function fetchTextures() {
   }
 }
 
-async function handleNextPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToNextPage(async (cursor, pageLimit) => {
-    const params = { cursor, limit: pageLimit }
-    const res = await getTextures(params)
-    textures.value = res.data.items
-    return res.data
-  })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+async function changePage(direction: 'next' | 'prev') {
+  if (!canRead.value) return
+  const actor = `${session.generation}:${session.user?.id ?? ''}`
+  const request = listRequest
+  if (
+    !(await viewer.allowChange()) ||
+    viewer.busy.value ||
+    request !== listRequest ||
+    actor !== `${session.generation}:${session.user?.id ?? ''}` ||
+    !canRead.value
+  )
+    return
+  const active = viewer.snapshot()
+  const current = () => active() && request === listRequest && canRead.value
+  const fetchPage = direction === 'next' ? pagination.goToNextPage : pagination.goToPrevPage
+  try {
+    const response = await fetchPage(async (cursor, pageLimit) => {
+      const res = await getTextures({ cursor, limit: pageLimit })
+      return res.data
+    }, current)
+    if (!response || !current()) return
+    textures.value = response.items
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch {
+    if (!current()) return
+    listError.value = '加载衣柜失败'
+    ElMessage.error(listError.value)
+  }
 }
 
-async function handlePrevPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToPrevPage(async (cursor, pageLimit) => {
-    const params = { cursor, limit: pageLimit }
-    const res = await getTextures(params)
-    textures.value = res.data.items
-    return res.data
-  })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+function handleNextPage() {
+  return changePage('next')
+}
+
+function handlePrevPage() {
+  return changePage('prev')
 }
 
 async function handlePageSizeChange(value: number) {
@@ -405,7 +424,7 @@ onUnmounted(() => {
   profilesGeneration++
 })
 watch(
-  [() => session.user?.id, canRead],
+  [() => `${session.generation}:${session.user?.id ?? ''}`, canRead],
   ([id, allowed], previous) => {
     if (previous && (previous[0] !== id || !allowed)) {
       profilesGeneration++
@@ -414,6 +433,7 @@ watch(
       profilesError.value = ''
       showDetailDialog.value = false
       selectedTexture.value = null
+      listConfirmed.value = false
       textures.value = []
     }
     if (allowed) void refreshFirstPage()

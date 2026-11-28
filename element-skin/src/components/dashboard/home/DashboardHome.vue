@@ -52,12 +52,16 @@
           </UiCard>
         </section>
 
-        <section v-if="fallbackEntries.length" class="flex flex-col gap-4 mb-0">
+        <section
+          v-if="fallbackEntries.length || statusRead.failed.value"
+          class="flex flex-col gap-4 mb-0"
+        >
           <div class="flex justify-between items-baseline gap-3">
             <h2 class="m-0 text-lg font-semibold text-[var(--color-heading)]">服务状态</h2>
             <div class="service-status-actions">
               <span class="refresh-countdown">自动刷新 {{ refreshCountdown }}s</span>
               <UiButton
+                v-if="statusRead.failed.value"
                 loading-mode="icon"
                 :icon="Refresh"
                 @click="loadFallbackStatus"
@@ -65,13 +69,19 @@
                 size="small"
                 variant="tertiary"
               >
-                <span>刷新</span>
+                <span>重试加载</span>
               </UiButton>
             </div>
           </div>
 
+          <p v-if="statusRead.failed.value" role="alert">服务状态读取失败</p>
           <div class="flex flex-col gap-4">
-            <FallbackStatusCard v-for="entry in fallbackEntries" :key="entry.id" :entry="entry" />
+            <FallbackStatusCard
+              v-for="entry in fallbackEntries"
+              :key="entry.id"
+              :entry="entry"
+              :now="statusTimestamp"
+            />
           </div>
         </section>
       </div>
@@ -98,7 +108,7 @@
                 </div>
               </div>
               <el-button
-                v-if="notice.dismissible"
+                v-if="notice.dismissible && actor.can('notice.dismiss.owned')"
                 size="small"
                 text
                 class="shrink-0"
@@ -116,7 +126,10 @@
             </div>
           </button>
         </UiCard>
-        <UiCard v-if="!dashboardNotices.length && !noticesLoading" shadow="never">
+        <p v-if="noticeRead.failed.value" role="alert">
+          公告读取失败。<el-button link @click="loadDashboardNotices">重试</el-button>
+        </p>
+        <UiCard v-if="!dashboardNotices.length && noticeRead.confirmed.value" shadow="never">
           <el-empty description="暂无公告" />
         </UiCard>
       </aside>
@@ -128,7 +141,7 @@
 import PageContainer from '@/components/common/PageContainer.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { getPublicSettings, getPublicFallbackStatus } from '@/api/public'
 import { getMe } from '@/api/me'
 import { dismissNotice, getNotices } from '@/api/notices'
@@ -141,12 +154,17 @@ import UiCard from '@/components/ui/UiCard.vue'
 import { useNotificationIndicator } from '@/composables/useNotificationIndicator'
 import { renderMarkdown } from '@/utils/markdown'
 
+import { useActorScope } from '@/composables/useActorScope'
+import { useReadState } from '@/composables/useReadState'
+const actor = useActorScope()
+const noticeRead = useReadState()
+const statusRead = useReadState()
 const router = useRouter()
 const textureCount = ref(0)
 const profileCount = ref(0)
 const apiUrl = ref('')
 const dashboardNotices = ref<NoticeView[]>([])
-const noticesLoading = ref(false)
+
 const { refreshUnreadNotifications } = useNotificationIndicator()
 
 function getApiUrl() {
@@ -217,49 +235,50 @@ function openNotice(id: string) {
   router.push(`/notifications/${id}`)
 }
 
-async function loadDashboardNotices() {
-  noticesLoading.value = true
-  try {
-    const res = await getNotices({ type: 'announcement', limit: 4, dashboard: true })
-    dashboardNotices.value = res.data.items
-  } catch {
-    dashboardNotices.value = []
-  } finally {
-    noticesLoading.value = false
-  }
+function loadDashboardNotices() {
+  return noticeRead.load(
+    () => getNotices({ type: 'announcement', limit: 4, dashboard: true }),
+    (res) => {
+      dashboardNotices.value = res.data.items
+    },
+    () => ElMessage.error('加载公告失败'),
+  )
 }
 
 async function dismissDashboardNotice(id: string) {
+  if (!actor.can('notice.dismiss.owned')) return
+  const current = actor.capture()
   try {
     await dismissNotice(id)
+    if (!current()) return
     dashboardNotices.value = dashboardNotices.value.filter((notice) => notice.id !== id)
+    noticeRead.invalidate()
     void refreshUnreadNotifications()
     ElMessage.success('已忽略')
   } catch {
-    ElMessage.error('忽略公告失败')
+    if (current()) ElMessage.error('忽略公告失败')
   }
 }
 
 const fallbackEntries = ref<FallbackStatusEntry[]>([])
-const isChecking = ref(false)
+const statusTimestamp = ref(Date.now())
+const isChecking = statusRead.loading
 const STATUS_REFRESH_INTERVAL_SECONDS = 60
 const refreshCountdown = ref(STATUS_REFRESH_INTERVAL_SECONDS)
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 
 async function loadFallbackStatus() {
-  if (isChecking.value) return
-  isChecking.value = true
-  try {
-    const res = await getPublicFallbackStatus()
-    const list = (res.data.endpoints || []).slice()
-    list.sort((a, b) => (a.priority || 0) - (b.priority || 0))
-    fallbackEntries.value = list
-  } catch {
-    ElMessage.error('加载 Fallback 状态失败')
-  } finally {
-    isChecking.value = false
-    refreshCountdown.value = STATUS_REFRESH_INTERVAL_SECONDS
-  }
+  await statusRead.load(
+    getPublicFallbackStatus,
+    (res) => {
+      fallbackEntries.value = [...(res.data.endpoints || [])].sort(
+        (a, b) => (a.priority || 0) - (b.priority || 0),
+      )
+    },
+    () => ElMessage.error('加载 Fallback 状态失败'),
+  )
+  statusTimestamp.value = Date.now()
+  refreshCountdown.value = STATUS_REFRESH_INTERVAL_SECONDS
 }
 
 function startStatusRefreshTimer() {
@@ -274,7 +293,7 @@ function startStatusRefreshTimer() {
   }, 1000)
 }
 
-onMounted(async () => {
+async function loadApiUrl() {
   try {
     const res = await getPublicSettings()
     if (res.data.api_url) {
@@ -287,20 +306,33 @@ onMounted(async () => {
   } catch {
     apiUrl.value = getApiUrl()
   }
+}
 
-  await loadFallbackStatus()
-  await loadDashboardNotices()
-  startStatusRefreshTimer()
-
+async function loadStats() {
+  const current = actor.capture()
   try {
     const res = await getMe()
-    if (res.data) {
-      profileCount.value = res.data.profile_count || 0
-      textureCount.value = res.data.texture_count || 0
-    }
-  } catch (e) {
-    console.error('Failed to load user stats', e)
+    if (!current()) return
+    profileCount.value = res.data.profile_count || 0
+    textureCount.value = res.data.texture_count || 0
+  } catch {
+    if (current()) ElMessage.error('读取个人统计失败')
   }
+}
+
+function loadPersonalData() {
+  noticeRead.reset()
+  dashboardNotices.value = []
+  profileCount.value = textureCount.value = 0
+  void loadDashboardNotices()
+  void loadStats()
+}
+watch(actor.key, loadPersonalData)
+onMounted(() => {
+  void loadApiUrl()
+  void loadFallbackStatus()
+  loadPersonalData()
+  startStatusRefreshTimer()
 })
 
 onBeforeUnmount(() => {

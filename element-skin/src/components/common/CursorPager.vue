@@ -40,6 +40,7 @@
 </template>
 
 <script setup lang="ts">
+import { DEFAULT_PAGE_SIZE } from '@/storage/pageSize'
 import { ArrowLeftBold, ArrowRightBold } from '@element-plus/icons-vue'
 import { PAGE_SIZE_OPTIONS } from '@/composables/useCursorPagination'
 import { normalizePageSize } from '@/storage/pageSize'
@@ -64,7 +65,7 @@ const props = withDefaults(defineProps<Props>(), {
   showCount: true,
   count: 0,
   showPageSize: true,
-  pageSize: 20,
+  pageSize: DEFAULT_PAGE_SIZE,
   pageSizeOptions: () => PAGE_SIZE_OPTIONS,
 })
 

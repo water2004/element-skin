@@ -83,7 +83,7 @@ describe('unread notification request ownership', () => {
     },
   )
 
-  it('sets the current badge exactly and clears it on a current failure', async () => {
+  it('sets the current badge exactly and retains it on a current failure', async () => {
     const indicator = useNotificationIndicator()
     api.getNotices.mockResolvedValueOnce({ data: { page_size: 1, has_next: false, items: [] } })
     await indicator.refreshUnreadNotifications()
@@ -91,7 +91,7 @@ describe('unread notification request ownership', () => {
     expect(indicator.hasUnreadNotifications.value).toBe(true)
     api.getNotices.mockRejectedValueOnce(new Error('current request failed'))
     await indicator.refreshUnreadNotifications()
-    expect(indicator.hasUnreadNotifications.value).toBe(false)
+    expect(indicator.hasUnreadNotifications.value).toBe(true)
     expect(indicator.loadingUnreadNotifications.value).toBe(false)
   })
 })

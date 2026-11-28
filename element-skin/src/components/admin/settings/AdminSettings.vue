@@ -30,12 +30,16 @@
             size="small"
             @click="saveGroup('site')"
             :loading="saving.site"
-            :disabled="loading"
+            :disabled="loading || !ready.site || !canEdit"
             >保存</el-button
           >
         </div>
       </template>
-      <el-form label-position="top" :model="settings.site" :disabled="loading || saving.site">
+      <el-form
+        label-position="top"
+        :model="settings.site"
+        :disabled="loading || saving.site || !ready.site || !canEdit"
+      >
         <el-row :gutter="20">
           <el-col :xs="24" :sm="8">
             <DirtyFormItem
@@ -176,7 +180,7 @@
             size="small"
             @click="saveGroup('security')"
             :loading="saving.security"
-            :disabled="loading"
+            :disabled="loading || !ready.security || !canEdit"
             >保存</el-button
           >
         </div>
@@ -184,7 +188,7 @@
       <el-form
         label-position="top"
         :model="settings.security"
-        :disabled="loading || saving.security"
+        :disabled="loading || saving.security || !ready.security || !canEdit"
       >
         <DirtyFormItem
           :dirty="securityDirty.hasFieldChanges('enable_strong_password_check')"
@@ -241,12 +245,16 @@
             size="small"
             @click="saveGroup('auth')"
             :loading="saving.auth"
-            :disabled="loading"
+            :disabled="loading || !ready.auth || !canEdit"
             >保存</el-button
           >
         </div>
       </template>
-      <el-form label-position="top" :model="settings.auth" :disabled="loading || saving.auth">
+      <el-form
+        label-position="top"
+        :model="settings.auth"
+        :disabled="loading || saving.auth || !ready.auth || !canEdit"
+      >
         <DirtyFormItem
           :dirty="authDirty.hasFieldChanges('jwt_expire_days')"
           label="令牌有效期 (天)"
@@ -264,7 +272,7 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { ref, onMounted, reactive, computed } from 'vue'
+import { ref, onMounted, reactive, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Setting, Monitor, Lock, Key } from '@element-plus/icons-vue'
 import { getAdminSettingsGroup, saveAdminSettingsGroup } from '@/api/admin/settings'
@@ -274,7 +282,10 @@ import DirtyFormItem from '@/components/common/DirtyFormItem.vue'
 import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
 import { useUnsavedChangesGuard } from '@/composables/useUnsavedChangesGuard'
 
-const settings = reactive({
+import { useActorScope } from '@/composables/useActorScope'
+const actor = useActorScope()
+const canEdit = computed(() => actor.can('site_settings.update.any'))
+const initialSettings = () => ({
   site: {
     site_name: '',
     site_subtitle: '',
@@ -300,6 +311,8 @@ const settings = reactive({
   },
 })
 
+const settings = reactive(initialSettings())
+const ready = reactive({ site: false, security: false, auth: false })
 const saving = reactive({
   site: false,
   security: false,
@@ -316,6 +329,7 @@ const securityDirty = useDirtySnapshot(computed(() => settings.security))
 const authDirty = useDirtySnapshot(computed(() => settings.auth))
 const isSaving = computed(() => Object.values(saving).some(Boolean))
 const { confirmReload } = useUnsavedChangesGuard({
+  context: actor.key,
   dirty: computed(
     () =>
       siteDirty.hasChanges.value || securityDirty.hasChanges.value || authDirty.hasChanges.value,
@@ -325,7 +339,8 @@ const { confirmReload } = useUnsavedChangesGuard({
 
 async function reloadSettings() {
   if (loading.value) return
-  if (await confirmReload()) await loadAllSettings()
+  const current = actor.capture()
+  if ((await confirmReload()) && current()) await loadAllSettings()
 }
 
 function captureGroup(group: SettingsGroup) {
@@ -335,37 +350,58 @@ function captureGroup(group: SettingsGroup) {
 }
 
 async function loadGroup(group: SettingsGroup) {
+  const current = actor.capture()
   try {
     const res = await getAdminSettingsGroup(group)
+    if (!current()) return
+    ready[group] = true
     Object.assign(settings[group], res.data)
     captureGroup(group)
   } catch {
-    ElMessage.error(`加载 ${group} 设置失败`)
+    if (current()) ElMessage.error(`加载 ${group} 设置失败`)
   }
 }
 
 async function loadAllSettings() {
+  if (loading.value || isSaving.value || !actor.can('site_settings.read.any')) return
+  const current = actor.capture()
   loading.value = true
   try {
     await Promise.all([loadGroup('site'), loadGroup('security'), loadGroup('auth')])
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 async function saveGroup(group: SettingsGroup) {
-  if (loading.value || saving[group]) return
+  if (!canEdit.value || !ready[group] || loading.value || saving[group]) return
+  const current = actor.capture()
   saving[group] = true
   try {
-    await saveAdminSettingsGroup(group, settings[group])
+    await saveAdminSettingsGroup(group, { ...settings[group] })
+    if (!current()) return
     captureGroup(group)
     ElMessage.success('设置已更新')
   } catch {
-    ElMessage.error('保存失败')
+    if (current()) ElMessage.error('保存失败')
   } finally {
-    saving[group] = false
+    if (current()) saving[group] = false
   }
 }
 
+watch(
+  actor.key,
+  () => {
+    Object.assign(settings, initialSettings())
+    Object.assign(ready, { site: false, security: false, auth: false })
+    Object.assign(saving, { site: false, security: false, auth: false })
+    siteDirty.reset()
+    securityDirty.reset()
+    authDirty.reset()
+    loading.value = false
+    void loadAllSettings()
+  },
+  { flush: 'sync' },
+)
 onMounted(loadAllSettings)
 </script>

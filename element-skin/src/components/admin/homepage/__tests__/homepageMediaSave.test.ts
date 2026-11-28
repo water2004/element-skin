@@ -6,6 +6,35 @@ import {
 } from '@/components/admin/homepage/__tests__/fixtures/homepageMediaSaveFixtures'
 
 describe('homepage media incremental save', () => {
+  it('stops before the next patch or reorder when the actor changes during a write', async () => {
+    const first = media({ id: 'a', title: 'First', sort_order: 0 })
+    const second = media({ id: 'b', title: 'Second', sort_order: 1 })
+    const draft = [
+      { ...second, title: 'B' },
+      { ...first, title: 'A' },
+    ]
+    let active = true
+    const gateway = {
+      patch: vi.fn(async () => {
+        active = false
+        return { ...second, title: 'B', updated_at: 111 }
+      }),
+      reorder: vi.fn(),
+    }
+    const onProgress = vi.fn()
+    expect(
+      await saveHomepageMediaChanges(draft, [first, second], {
+        current: () => active,
+        gateway,
+        onProgress,
+      }),
+    ).toEqual([first, second])
+    expect(gateway.patch.mock.calls).toHaveLength(1)
+    expect(gateway.reorder).not.toHaveBeenCalled()
+    expect(onProgress).not.toHaveBeenCalled()
+    expect(draft[0]?.updated_at).toBe(second.updated_at)
+  })
+
   it('advances only successful fields after partial failure and retries only remaining changes', async () => {
     const first = media({ id: 'first', title: 'First', sort_order: 0 })
     const second = media({ id: 'second', title: 'Second', sort_order: 1 })

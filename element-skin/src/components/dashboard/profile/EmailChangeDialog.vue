@@ -4,7 +4,6 @@
     title="重设邮箱"
     :busy="loading || codeLoading"
     :dirty="!!form.email || !!form.code"
-    @closed="resetForm"
   >
     <p class="mt-0 mb-6 text-sm leading-6 text-[var(--color-text-light)]">
       验证码将发送至新邮箱，验证成功后将立即替换当前账号邮箱。
@@ -88,7 +87,7 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Ticket } from '@element-plus/icons-vue'
 import { changeEmail, sendEmailChangeCode } from '@/api/me'
@@ -96,30 +95,52 @@ import { getPublicSettings } from '@/api/public'
 import type { PublicEmailSuffixPolicy } from '@/api/types'
 import EmailSuffixInput from '@/components/common/EmailSuffixInput.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
-import { getErrorMessage } from '@/utils/error'
+import { getErrorMessage, getErrorStatus } from '@/utils/error'
 import { validateForm } from '@/utils/formValidation'
 import { disabledEmailSuffixPolicy, emailSuffixPolicyError } from '@/utils/emailSuffixPolicy'
+import { useVerificationCooldown } from '@/composables/useVerificationCooldown'
+import { useDialogFlow } from '@/composables/useDialogFlow'
+import { useSessionStore } from '@/stores/session'
 
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{
   changed: []
+  'busy-change': [busy: boolean]
 }>()
 
 const formRef = ref<FormInstance | null>(null)
-const loading = ref(false)
-const codeLoading = ref(false)
-const countdown = ref(0)
+const operation = ref<'' | 'submit' | 'code'>('')
+const { countdown, start: startCountdown, reset: resetCountdown } = useVerificationCooldown()
 const policyLoading = ref(false)
 const policyError = ref(false)
 const emailSuffixPolicy = ref<PublicEmailSuffixPolicy>({ ...disabledEmailSuffixPolicy })
-let timer: ReturnType<typeof setInterval> | null = null
-let countdownEndsAt = 0
 let policyRequest = 0
 
 const form = reactive({
   email: '',
   code: '',
 })
+
+const session = useSessionStore()
+const actorKey = computed(() => (session.user ? `${session.generation}:${session.user.id}` : null))
+const allowed = computed(() => !!session.user?.permissions?.includes('account.update.self'))
+const flow = useDialogFlow({
+  open: visible,
+  actorKey,
+  allowed,
+  dirty: computed(() => !!form.email || !!form.code),
+  reset() {
+    policyRequest++
+    policyLoading.value = false
+    policyError.value = false
+    operation.value = ''
+    resetForm()
+  },
+})
+const loading = computed(() => flow.busy.value && operation.value === 'submit')
+const codeLoading = computed(() => flow.busy.value && operation.value === 'code')
+watch(flow.busy, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
+watch([actorKey, allowed], resetCountdown, { flush: 'sync' })
 
 const rules: FormRules = {
   email: [
@@ -141,20 +162,22 @@ const rules: FormRules = {
 }
 
 async function loadPolicy() {
+  if (!visible.value || !allowed.value || flow.busy.value) return
+  const current = flow.snapshot()
   const request = ++policyRequest
   policyLoading.value = true
   policyError.value = false
   try {
     const response = await getPublicSettings()
-    if (request !== policyRequest || !visible.value) return
+    if (!current() || request !== policyRequest || !visible.value) return
     if (!response.data.email_suffix_policy) throw new Error('email suffix policy is missing')
     emailSuffixPolicy.value = response.data.email_suffix_policy
   } catch (error) {
-    if (request !== policyRequest || !visible.value) return
+    if (!current() || request !== policyRequest || !visible.value) return
     console.error('Failed to load email suffix policy', error)
     policyError.value = true
   } finally {
-    if (request === policyRequest) policyLoading.value = false
+    if (current() && request === policyRequest) policyLoading.value = false
   }
 }
 
@@ -168,55 +191,54 @@ async function sendCode() {
   )
     return
   if (!formRef.value) return
-  codeLoading.value = true
+  const current = flow.start()
+  if (!current) return
+  operation.value = 'code'
+  const email = form.email
   try {
     try {
       await formRef.value.validateField('email')
     } catch {
-      ElMessage.warning('请先输入有效的新邮箱地址')
+      if (current()) ElMessage.warning('请先输入有效的新邮箱地址')
       return
     }
-    const response = await sendEmailChangeCode({ email: form.email })
+    if (!current()) return
+    const response = await sendEmailChangeCode({ email })
+    if (!current()) return
     ElMessage.success('验证码已发送到新邮箱')
     startCountdown(Math.min(response.data.ttl, 60))
   } catch (error: unknown) {
-    ElMessage.error('发送失败: ' + getErrorMessage(error, '请稍后再试'))
+    if (current()) ElMessage.error('发送失败: ' + getErrorMessage(error, '请稍后再试'))
   } finally {
-    codeLoading.value = false
+    flow.finish(current)
   }
 }
 
 async function submit() {
   if (loading.value || codeLoading.value || policyLoading.value || policyError.value) return
-  loading.value = true
+  const current = flow.start()
+  if (!current) return
+  operation.value = 'submit'
+  const payload = { email: form.email, code: form.code }
   try {
     if (!(await validateForm(formRef.value))) return
-    await changeEmail({ email: form.email, code: form.code })
+    if (!current()) return
+    await changeEmail(payload)
+    if (!current()) return
     ElMessage.success('邮箱重设成功')
     visible.value = false
     emit('changed')
   } catch (error: unknown) {
-    ElMessage.error('重设失败: ' + getErrorMessage(error, '请稍后再试'))
+    if (current()) {
+      ElMessage.error(
+        '重设失败: ' +
+          getErrorMessage(error, '请稍后再试') +
+          (!getErrorStatus(error) ? '；未能确认写入结果，请核对后再重试' : ''),
+      )
+    }
   } finally {
-    loading.value = false
+    flow.finish(current)
   }
-}
-
-function startCountdown(seconds: number) {
-  stopCountdown()
-  countdownEndsAt = Date.now() + Math.max(0, seconds) * 1000
-  updateCountdown()
-  if (countdown.value > 0) timer = setInterval(updateCountdown, 1000)
-}
-
-function updateCountdown() {
-  countdown.value = Math.max(0, Math.ceil((countdownEndsAt - Date.now()) / 1000))
-  if (countdown.value === 0) stopCountdown()
-}
-
-function stopCountdown() {
-  if (timer) clearInterval(timer)
-  timer = null
 }
 
 function resetForm() {
@@ -225,20 +247,11 @@ function resetForm() {
   formRef.value?.clearValidate()
 }
 
-onBeforeUnmount(() => {
-  policyRequest++
-  stopCountdown()
-})
-
 watch(
-  visible,
-  (open) => {
-    if (open) {
-      resetForm()
-      void loadPolicy()
-    } else {
-      policyRequest++
-    }
+  [visible, actorKey, allowed],
+  ([open, actor, permitted]) => {
+    if (open && (!actor || !permitted)) visible.value = false
+    else if (open) void loadPolicy()
   },
   { immediate: true },
 )

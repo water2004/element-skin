@@ -10,9 +10,9 @@
       'pointer-events-none': disabled,
     }"
     :data-homepage-media-id="item.id"
-    :draggable="!disabled"
+    :draggable="canEdit && !disabled"
     @click="$emit('open')"
-    @pointerdown="$emit('pressstart', $event)"
+    @pointerdown="canEdit && $emit('pressstart', $event)"
     @dragstart="$emit('dragstart', $event)"
     @dragenter.prevent="$emit('dragenter', $event)"
     @dragover.prevent="$emit('dragover', $event)"
@@ -24,7 +24,7 @@
         <label class="state-control">
           <el-switch
             :model-value="item.enabled"
-            :disabled="disabled"
+            :disabled="disabled || !canEdit"
             @change="$emit('toggle-enabled')"
           />
           <span>{{ item.enabled ? '启用' : '停用' }}</span>
@@ -35,6 +35,7 @@
           circle
           plain
           :disabled="disabled"
+          v-if="canRemove"
           aria-label="删除媒体"
           @click="$emit('remove')"
         />
@@ -65,6 +66,8 @@ defineProps<{
   dirty: boolean
   dragging: boolean
   dragOver: boolean
+  canEdit: boolean
+  canRemove: boolean
   disabled?: boolean
 }>()
 

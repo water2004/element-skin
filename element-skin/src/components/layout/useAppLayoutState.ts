@@ -77,7 +77,8 @@ export function useAppLayoutState() {
   const activeRoute = computed(() => route.path)
   const showFooter = computed(() => !isAuthPage.value)
   const repoUrl = 'https://github.com/water2004/element-skin'
-  const repoLabel = `Element Skin ${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v1.3.0'}`
+  const repoLabel =
+    typeof __APP_VERSION__ === 'undefined' ? 'Element Skin' : `Element Skin ${__APP_VERSION__}`
   const isSuperAdmin = computed(() =>
     userPermissions.value.includes('permission_protected.manage.any'),
   )
@@ -164,8 +165,8 @@ export function useAppLayoutState() {
   provide('isDark', isDark)
 
   watch(
-    [() => user.value?.id, canAccessNotifications],
-    ([, canRead]) => {
+    [() => sessionStore.generation, () => user.value?.id, canAccessNotifications],
+    ([, , canRead]) => {
       clearUnreadNotifications()
       stopUnreadRefreshTimer()
       if (canRead) {

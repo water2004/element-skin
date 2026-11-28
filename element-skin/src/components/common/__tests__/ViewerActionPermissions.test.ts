@@ -13,6 +13,7 @@ import { binding as officialBinding } from '@/components/dashboard/roles/__tests
 import {
   adminDeleteWarning,
   viewerProfile,
+  viewerPagination,
   viewerReadCases,
   viewerTexture,
   wardrobeDeleteWarning,
@@ -100,7 +101,7 @@ vi.mock('@/components/textures/TextureCard.vue', () => ({
     setup:
       (props, { emit, slots }) =>
       () =>
-        h('div', [
+        h('div', { 'data-texture-hash': props.texture.hash }, [
           h('button', { onClick: () => emit('preview', props.texture) }, '打开材质'),
           slots.actions?.({ texture: props.texture }),
         ]),
@@ -193,6 +194,13 @@ async function flushUI() {
   await nextTick()
   await new Promise((resolve) => setTimeout(resolve, 40))
   await nextTick()
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
 }
 async function openPage(
   page: Page,
@@ -831,6 +839,102 @@ describe('viewer read and failed command boundaries', () => {
 })
 
 describe('session restoration on direct page refresh', () => {
+  it.each(viewerReadCases)(
+    'drops a late $page pagination result after the same account starts a new session',
+    async ({ page, permission }) => {
+      const read = {
+        library: api.getPublicSkinLibrary,
+        wardrobe: api.getTextures,
+        roles: api.getProfiles,
+        adminRoles: api.getAdminProfiles,
+        adminTextures: api.getAdminTextures,
+      }[page]
+      const roles = page === 'roles' || page === 'adminRoles'
+      const pending = deferred<{ data: unknown }>()
+      read
+        .mockResolvedValueOnce({
+          data: {
+            items: [roles ? viewerProfile : viewerTexture],
+            has_next: true,
+            next_cursor: viewerPagination.next,
+            page_size: 20,
+          },
+        })
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce({
+          data: {
+            items: [roles ? viewerPagination.freshProfile : viewerPagination.freshTexture],
+            has_next: false,
+            next_cursor: null,
+            page_size: 20,
+          },
+        })
+      const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      const { host, session } = await openPage(page, [permission], true, false)
+      const next = () => host.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!
+      next().click()
+      await flushUI()
+      expect(read).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ cursor: viewerPagination.next, limit: 20 }),
+      )
+      session.generation++
+      await flushUI()
+      expect(read).toHaveBeenCalledTimes(3)
+      expect(read).toHaveBeenNthCalledWith(3, expect.objectContaining({ cursor: null, limit: 20 }))
+      pending.resolve({
+        data: {
+          items: [roles ? viewerPagination.staleProfile : viewerPagination.staleTexture],
+          has_next: true,
+          next_cursor: 'stale-next-cursor',
+          page_size: 20,
+        },
+      })
+      await flushUI()
+      if (roles) {
+        expect(host.textContent).toContain(viewerPagination.freshProfile.name)
+        expect(host.textContent).not.toContain(viewerPagination.staleProfile.name)
+      } else {
+        expect(
+          [...host.querySelectorAll('[data-texture-hash]')].map((item) =>
+            item.getAttribute('data-texture-hash'),
+          ),
+        ).toEqual([viewerPagination.freshTexture.hash])
+      }
+      expect(next().disabled).toBe(true)
+      expect(host.querySelector<HTMLButtonElement>('button[aria-label="上一页"]')!.disabled).toBe(
+        true,
+      )
+      expect(scroll).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(viewerReadCases)(
+    'reloads $page and closes its detail when the same account starts a new session',
+    async ({ page, permission }) => {
+      const read = {
+        library: api.getPublicSkinLibrary,
+        wardrobe: api.getTextures,
+        roles: api.getProfiles,
+        adminRoles: api.getAdminProfiles,
+        adminTextures: api.getAdminTextures,
+      }[page]
+      const { session, detail } = await openPage(page, [permission])
+      expect(read).toHaveBeenCalledTimes(1)
+      const actorId = session.user!.id
+      session.generation++
+      await flushUI()
+      expect(session.user!.id).toBe(actorId)
+      expect(read).toHaveBeenCalledTimes(2)
+      await vi.waitFor(() =>
+        expect(
+          !detail.isConnected ||
+            detail.closest<HTMLElement>('.el-overlay')?.style.display === 'none',
+        ).toBe(true),
+      )
+    },
+  )
+
   it.each([
     {
       page: 'wardrobe' as const,

@@ -51,6 +51,37 @@ interface ProfileSetup {
 }
 
 describe('profile password and account deletion', () => {
+  it.each(['取消', '关闭此对话框'])(
+    'clears delete confirmation immediately on %s and reopens empty',
+    async (label) => {
+      const mounted = await mountPage()
+      try {
+        mounted.setup.showDeleteDialog = true
+        await nextTick()
+        mounted.setup.deleteConfirmText = '注销账号'
+        expect(
+          document.querySelector<HTMLInputElement>('input[placeholder="请输入用户名"]')!.disabled,
+        ).toBe(true)
+        const dialog = document.querySelector('.ui-dialog')!
+        const close = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((element) =>
+          label === '取消'
+            ? element.textContent?.trim() === label
+            : element.getAttribute('aria-label') === label,
+        )!
+        close.click()
+        await nextTick()
+        expect(mounted.setup.showDeleteDialog).toBe(false)
+        expect(mounted.setup.deleteConfirmText).toBe('')
+        mounted.setup.showDeleteDialog = true
+        await nextTick()
+        expect(mounted.setup.deleteConfirmText).toBe('')
+        expect(mocks.deleteMe).not.toHaveBeenCalled()
+      } finally {
+        mounted.unmount()
+      }
+    },
+  )
+
   it.each(fixtures.filter((fixture) => fixture.entrypoint_test && fixture.password !== ''))(
     'password: $name',
     async (fixture) => {
@@ -82,13 +113,12 @@ describe('profile password and account deletion', () => {
           old_password: 'Password123',
           new_password: fixture.password,
         })
-        expect(mocks.patchMe).toHaveBeenCalledTimes(accepted ? 1 : 0)
+        expect(mocks.patchMe).not.toHaveBeenCalled()
         if (accepted) {
           expect(mocks.changePassword).toHaveBeenCalledWith({
             old_password: 'Password123',
             new_password: fixture.password,
           })
-          expect(mocks.patchMe).toHaveBeenCalledWith({ display_name: 'ProfileUser' })
           expect(mounted.setup.form.new_password).toBe('')
         } else {
           expect(document.body.textContent).toContain('密码的UTF-8编码不能超过72字节')
@@ -175,7 +205,7 @@ async function mountPage() {
     id: 'profile-user',
     email: 'profile@example.com',
     display_name: 'ProfileUser',
-    permissions: ['account.update.self', 'account.delete.self'],
+    permissions: ['account.update.self', 'account_password.update.self', 'account.delete.self'],
   } as User
   const { user } = storeToRefs(session)
   const clearSessionState = vi.spyOn(session, 'clearSession')

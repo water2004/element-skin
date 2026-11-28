@@ -1,3 +1,7 @@
+import { createPinia } from 'pinia'
+import { useSessionStore } from '@/stores/session'
+import type { User } from '@/api/types'
+import { dialogFlowPermissions } from '@/components/common/__tests__/fixtures/dialogFlows'
 import { createApp, nextTick } from 'vue'
 import ElementPlus from 'element-plus'
 import { readFileSync } from 'node:fs'
@@ -69,7 +73,9 @@ describe.each(['light', 'dark'])('%s notice step layout and scroll lock', (theme
       const host = document.createElement('div')
       host.className = 'app-shell'
       document.body.append(host)
-      const app = createApp(AdminNotices).use(ElementPlus)
+      const pinia = createPinia()
+      const app = createApp(AdminNotices).use(pinia).use(ElementPlus)
+      useSessionStore(pinia).user = { id: 'admin', permissions: [...dialogFlowPermissions] } as User
       app.mount(host)
       cleanup.push(() => {
         app.unmount()

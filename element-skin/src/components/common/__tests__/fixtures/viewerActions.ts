@@ -17,6 +17,13 @@ export const viewerTexture: Texture = {
   uploader_name: 'Uploader',
   uploader_display_name: 'Uploader',
 }
+export const viewerPagination = {
+  next: 'viewer-next-cursor',
+  staleProfile: { ...viewerProfile, id: 'stale-role', name: 'Stale Player' },
+  freshProfile: { ...viewerProfile, id: 'fresh-role', name: 'Fresh Player' },
+  staleTexture: { ...viewerTexture, hash: 'stale-texture', name: 'Stale texture' },
+  freshTexture: { ...viewerTexture, hash: 'fresh-texture', name: 'Fresh texture' },
+}
 export const viewerReadCases = [
   {
     page: 'library',

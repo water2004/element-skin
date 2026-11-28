@@ -14,10 +14,18 @@
         <p class="m-0 text-sm text-[var(--color-text-light)]">登录您的账号</p>
       </div>
 
-      <el-form :model="form" :rules="rules" ref="formRef" label-position="top" size="large">
+      <el-form
+        :model="form"
+        :rules="rules"
+        ref="formRef"
+        :disabled="blocked"
+        label-position="top"
+        size="large"
+      >
         <el-form-item label="邮箱地址" prop="email">
           <el-input
             v-model="form.email"
+            :validate-event="!blocked"
             placeholder="请输入邮箱地址"
             :prefix-icon="Message"
             @keyup.enter="login"
@@ -27,6 +35,7 @@
         <el-form-item label="密码" prop="password">
           <el-input
             v-model="form.password"
+            :validate-event="!blocked"
             type="password"
             placeholder="请输入密码"
             :prefix-icon="Lock"
@@ -43,6 +52,7 @@
             size="large"
             @click="login"
             :loading="loading"
+            :disabled="blocked"
             class="w-full"
           >
             {{ loading ? '登录中...' : '登录' }}
@@ -51,7 +61,7 @@
       </el-form>
 
       <div class="text-right -mt-3 mb-5" v-if="emailVerifyEnabled">
-        <el-button link type="info" @click="$router.push('/reset-password')">
+        <el-button link type="info" :disabled="busy" @click="$router.push('/reset-password')">
           忘记密码？
         </el-button>
       </div>
@@ -67,7 +77,7 @@
             class="external-login-button"
             size="large"
             :loading="authorizingProviderId === provider.id"
-            :disabled="!!authorizingProviderId"
+            :disabled="blocked"
             @click="loginWithProvider(provider.id)"
           >
             <span class="external-login-content">
@@ -86,7 +96,9 @@
 
       <div class="text-center mt-6 text-[var(--color-text)] text-sm transition-colors">
         <span>还没有账号？</span>
-        <el-button link type="primary" @click="$router.push('/register')"> 立即注册 </el-button>
+        <el-button link type="primary" :disabled="busy" @click="$router.push('/register')">
+          立即注册
+        </el-button>
       </div>
     </div>
   </div>
@@ -94,24 +106,25 @@
 
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
-import { reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Message, Lock, Right, Connection } from '@element-plus/icons-vue'
 import { getPublicSettings } from '@/api/public'
 import { siteLogin } from '@/api/auth'
+import { getMe } from '@/api/me'
 import { getIdentityProviders, startIdentityAuthorization } from '@/api/identity'
 import type { IdentityProvider } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
 import { getErrorMessage, getApiErrorMessage } from '@/utils/error'
 import { validateForm } from '@/utils/formValidation'
 import { internalRedirectTarget } from '@/utils/internalRedirect'
+import { useCredentialFlow } from '@/composables/useCredentialFlow'
 
 const router = useRouter()
 const route = useRoute()
-const { fetchMe } = useSessionStore()
+const session = useSessionStore()
 const formRef = ref<FormInstance | null>(null)
-const loading = ref(false)
 
 const form = reactive({
   email: '',
@@ -121,24 +134,40 @@ const form = reactive({
 const emailVerifyEnabled = ref(false)
 const loginProviders = ref<IdentityProvider[]>([])
 const authorizingProviderId = ref('')
+const flow = useCredentialFlow(
+  // This flow intentionally changes the user on successful login, but not the session generation.
+  computed(() => JSON.stringify([session.generation, route.path])),
+  () => {
+    form.email = ''
+    form.password = ''
+    authorizingProviderId.value = ''
+    formRef.value?.clearValidate()
+  },
+)
+const { busy, blocked, loading } = flow
 
 onMounted(async () => {
-  handleRedirectedIdentityError()
+  await handleRedirectedIdentityError()
+  const current = flow.snapshot()
+  if (!current()) return
   try {
     const res = await getPublicSettings()
+    if (!current()) return
     emailVerifyEnabled.value = res.data.email_verify_enabled ?? false
   } catch (e) {
-    console.error('Failed to fetch settings', e)
+    if (current()) console.error('Failed to fetch settings', e)
   }
+  if (!current()) return
   try {
     const res = await getIdentityProviders()
+    if (!current()) return
     loginProviders.value = res.data.items.filter((provider) => provider.login_enabled)
   } catch (e) {
-    console.error('Failed to fetch identity providers', e)
+    if (current()) console.error('Failed to fetch identity providers', e)
   }
 })
 
-function handleRedirectedIdentityError() {
+async function handleRedirectedIdentityError() {
   const object = route.query.error_object
   const operation = route.query.error_operation
   const reason = route.query.error_reason
@@ -150,7 +179,7 @@ function handleRedirectedIdentityError() {
   delete query.error_object
   delete query.error_operation
   delete query.error_reason
-  void router.replace({ query })
+  await router.replace({ query }).catch(() => undefined)
 }
 
 const rules: FormRules = {
@@ -162,40 +191,71 @@ const rules: FormRules = {
 }
 
 async function login() {
-  if (!(await validateForm(formRef.value))) return
-
-  loading.value = true
+  const current = flow.start('submit')
+  if (!current) return
+  const payload = { ...form }
+  const target = loginReturnTarget()
   try {
+    if (!(await validateForm(formRef.value)) || !current()) return
     // 使用站点登录接口（token 自动存入 HttpOnly Cookie）
-    await siteLogin({
-      email: form.email,
-      password: form.password,
-    })
-
-    // Cookie 已设置，刷新顶栏共享的登录状态，避免必须整页刷新
-    await fetchMe()
-
+    await siteLogin(payload)
+    if (!current()) return
+    flow.completed.value = true
+    form.password = ''
+    formRef.value?.clearValidate()
+    session.user = null
+    session.authReady = false
+    // Login is already confirmed; a failed profile read must not become a login failure.
+    try {
+      const response = await getMe()
+      if (!current()) return
+      session.user = response.data
+      session.authReady = true
+    } catch {
+      if (current()) {
+        session.authReady = true
+        ElMessage.error('登录已成功，但无法读取账号信息，请刷新后确认登录状态')
+      }
+      return
+    }
     ElMessage.success('登录成功！')
-    await router.replace(loginReturnTarget())
+    await flow.navigateAfterSuccess(target, '登录已成功，但页面跳转失败，请手动前往目标页面', {
+      replace: true,
+    })
   } catch (e: unknown) {
-    ElMessage.error('登录失败: ' + getErrorMessage(e, '登录失败'))
+    if (current()) ElMessage.error('登录失败: ' + flow.writeFailure(e, '登录失败'))
   } finally {
-    loading.value = false
+    flow.finish(current)
   }
 }
 
 async function loginWithProvider(providerId: string) {
+  if (
+    !loginProviders.value.some((provider) => provider.id === providerId && provider.login_enabled)
+  )
+    return
+  const current = flow.start('provider')
+  if (!current) return
+  const target = loginReturnTarget()
   try {
     authorizingProviderId.value = providerId
     const res = await startIdentityAuthorization({
       provider_id: providerId,
       intent: 'login',
-      return_to: loginReturnTarget(),
+      return_to: target,
     })
+    if (!current()) return
+    form.password = ''
+    flow.handingOff.value = true
     window.location.assign(res.data.authorization_url)
   } catch (e: unknown) {
-    authorizingProviderId.value = ''
-    ElMessage.error('外部登录失败: ' + getErrorMessage(e, '无法开始登录'))
+    if (current()) {
+      flow.handingOff.value = false
+      authorizingProviderId.value = ''
+      ElMessage.error('外部登录失败: ' + getErrorMessage(e, '无法开始登录'))
+    }
+  } finally {
+    flow.finish(current)
   }
 }
 

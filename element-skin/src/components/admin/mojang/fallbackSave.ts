@@ -35,9 +35,19 @@ export async function saveFallbackConfiguration(
   settings: FallbackSettingsForm,
   rows: FallbackRow[],
   gateway: FallbackSaveGateway = httpGateway,
+  options: { current?: () => boolean; writeSettings?: boolean; onSettingsSaved?: () => void } = {},
 ): Promise<Record<string, unknown>> {
-  await gateway.saveSettings(toFallbackSettingsPayload(settings, rows))
+  const check = () => {
+    if (options.current && !options.current()) throw new Error('配置会话已结束')
+  }
+  check()
+  if (options.writeSettings !== false) {
+    await gateway.saveSettings(toFallbackSettingsPayload(settings, rows))
+    check()
+    options.onSettingsSaved?.()
+  }
   const savedSettings = await gateway.loadSettings()
+  check()
   if (!Array.isArray(savedSettings.fallbacks)) {
     throw new Error('invalid fallback settings response')
   }
@@ -56,12 +66,20 @@ export async function saveFallbackConfiguration(
     if (!row._loaded) continue
 
     const { toAdd, toRemove } = getWhitelistChanges(row)
-    await Promise.all([
-      ...toAdd.map((entry) =>
-        gateway.addWhitelist({ username: entry.username, endpoint_id: savedEndpoint.id! }),
-      ),
-      ...toRemove.map((entry) => gateway.removeWhitelist(entry.username, savedEndpoint.id!)),
-    ])
+    for (const entry of toAdd) {
+      check()
+      await gateway.addWhitelist({ username: entry.username, endpoint_id: savedEndpoint.id! })
+      check()
+      row._initialWhitelist.push({ ...entry })
+    }
+    for (const entry of toRemove) {
+      check()
+      await gateway.removeWhitelist(entry.username, savedEndpoint.id!)
+      check()
+      row._initialWhitelist = row._initialWhitelist.filter(
+        (previous) => previous.username !== entry.username,
+      )
+    }
     row._initialWhitelist = row._whitelist.map((entry) => ({ ...entry }))
   }
   return savedSettings

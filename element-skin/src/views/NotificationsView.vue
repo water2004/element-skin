@@ -6,13 +6,13 @@
       actions-label="通知筛选与操作"
     >
       <template #actions>
-        <UiSegmented v-model="readScope" aria-label="通知范围" @change="refreshFirstPage">
+        <UiSegmented v-model="readScope" aria-label="通知范围">
           <el-radio-button value="all">全部</el-radio-button>
           <el-radio-button value="unread">未读</el-radio-button>
         </UiSegmented>
         <el-tag size="large" type="info">全部通知</el-tag>
         <UiButton loading-mode="icon" :icon="Refresh" :loading="loading" @click="refreshFirstPage">
-          刷新
+          更新通知
         </UiButton>
       </template>
     </PageHeader>
@@ -24,7 +24,7 @@
         <div
           ref="listScrollRef"
           class="flex max-h-[calc(100vh-190px)] min-h-[560px] flex-col overflow-auto lg:max-h-[calc(100vh-210px)]"
-          v-loading="loading"
+          v-loading="loading && !listRead.confirmed.value"
           element-loading-background="transparent"
         >
           <div
@@ -84,7 +84,13 @@
             </div>
           </div>
 
-          <el-empty v-if="!notices.length && !loading" class="my-auto" description="暂无通知" />
+          <p v-if="!actor.can('notice.read.owned')" role="status">当前权限不能读取通知</p>
+          <p v-if="listRead.failed.value" role="alert">通知列表读取失败，请点击更新通知重试。</p>
+          <el-empty
+            v-if="!notices.length && listRead.confirmed.value"
+            class="my-auto"
+            description="暂无通知"
+          />
 
           <div
             v-if="notices.length > 0"
@@ -102,7 +108,7 @@
         shadow="never"
         padding="spacious"
         class="min-h-[560px]"
-        v-loading="detailLoading"
+        v-loading="detailLoading && !selectedNotice"
         element-loading-background="transparent"
       >
         <article v-if="selectedNotice" class="min-w-0 break-words">
@@ -155,7 +161,8 @@
         </article>
 
         <div v-else class="flex min-h-[520px] items-center justify-center">
-          <el-empty description="选择一条通知查看详情" />
+          <span v-if="detailFailed" role="alert">通知详情读取失败</span>
+          <el-empty v-else-if="!detailRouteId" description="选择一条通知查看详情" />
         </div>
       </UiCard>
     </div>
@@ -163,6 +170,8 @@
 </template>
 
 <script setup lang="ts">
+import { useActorScope } from '@/composables/useActorScope'
+import { useReadState } from '@/composables/useReadState'
 import PageContainer from '@/components/common/PageContainer.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -181,7 +190,7 @@ import { renderMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()
-const { user } = storeToRefs(useSessionStore())
+const { user, generation: sessionGeneration } = storeToRefs(useSessionStore())
 const canDismissNotice = computed(() =>
   (user.value?.permissions ?? []).includes('notice.dismiss.owned'),
 )
@@ -189,8 +198,13 @@ const notices = ref<NoticeView[]>([])
 const selectedNotice = ref<NoticeView | null>(null)
 const detailRouteId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''))
 const selectedId = computed(() => detailRouteId.value)
-const loading = ref(false)
+const actor = useActorScope()
+const listRead = useReadState()
+const loading = listRead.loading
+let listRevision = 0
+const dismissing = new Map<string, () => boolean>()
 const detailLoading = ref(false)
+const detailFailed = ref(false)
 const loadingMore = ref(false)
 const hasNext = ref(false)
 const nextCursor = ref<string | null>(null)
@@ -263,6 +277,7 @@ function formatLongDate(ts: number) {
 
 function clearDetail() {
   detailRequest++
+  detailFailed.value = false
   selectedNotice.value = null
   detailLoading.value = false
 }
@@ -278,6 +293,7 @@ async function loadDetail(id: string) {
   try {
     const res = await getNotice(id)
     if (!isCurrent()) return
+    detailFailed.value = false
     selectedNotice.value = res.data
     notices.value = notices.value.map((item) =>
       item.id === id ? { ...item, read: true, read_at: res.data.read_at } : item,
@@ -285,7 +301,7 @@ async function loadDetail(id: string) {
     void refreshUnreadNotifications()
   } catch {
     if (!isCurrent()) return
-    selectedNotice.value = null
+    detailFailed.value = true
     ElMessage.error('加载通知详情失败')
   } finally {
     if (isCurrent()) detailLoading.value = false
@@ -302,32 +318,30 @@ function selectNoticeFromRow(event: MouseEvent, id: string) {
 }
 
 async function loadNotices() {
-  loading.value = true
-  try {
-    const res = await getNotices({
-      cursor: null,
-      limit,
-      include_read: readScope.value === 'all',
-    })
-    if (disposed) return
-    notices.value = res.data.items.map((item) =>
-      item.id === selectedNotice.value?.id
-        ? { ...item, read: selectedNotice.value.read, read_at: selectedNotice.value.read_at }
-        : item,
-    )
-    hasNext.value = res.data.has_next
-    nextCursor.value = res.data.next_cursor
-  } catch {
-    if (!disposed) ElMessage.error('加载通知失败')
-  } finally {
-    loading.value = false
-    await nextTick()
-    ensureLoadObserver()
-  }
+  if (loading.value || !actor.can('notice.read.owned')) return
+  listRevision++
+  loadingMore.value = false
+  await listRead.load(
+    () => getNotices({ cursor: null, limit, include_read: readScope.value === 'all' }),
+    (res) => {
+      notices.value = res.data.items.map((item) =>
+        item.id === selectedNotice.value?.id
+          ? { ...item, read: selectedNotice.value.read, read_at: selectedNotice.value.read_at }
+          : item,
+      )
+      hasNext.value = res.data.has_next
+      nextCursor.value = res.data.next_cursor
+    },
+    () => ElMessage.error('加载通知失败'),
+  )
+  await nextTick()
+  ensureLoadObserver()
 }
 
 async function loadMoreNotices() {
   if (!hasNext.value || !nextCursor.value || loadingMore.value || loading.value) return
+  const owner = listRevision
+  const current = () => !disposed && owner === listRevision
   loadingMore.value = true
   try {
     const res = await getNotices({
@@ -335,7 +349,7 @@ async function loadMoreNotices() {
       limit,
       include_read: readScope.value === 'all',
     })
-    if (disposed) return
+    if (!current()) return
     const existing = new Set(notices.value.map((notice) => notice.id))
     notices.value = notices.value.concat(
       res.data.items.filter((notice) => !existing.has(notice.id)),
@@ -343,9 +357,9 @@ async function loadMoreNotices() {
     hasNext.value = res.data.has_next
     nextCursor.value = res.data.next_cursor
   } catch {
-    if (!disposed) ElMessage.error('加载更多通知失败')
+    if (current()) ElMessage.error('加载更多通知失败')
   } finally {
-    loadingMore.value = false
+    if (current()) loadingMore.value = false
   }
 }
 
@@ -368,16 +382,20 @@ function ensureLoadObserver() {
 }
 
 async function refreshFirstPage() {
-  nextCursor.value = null
-  hasNext.value = false
+  if (!actor.can('notice.read.owned')) return
   await Promise.all([loadNotices(), loadDetail(detailRouteId.value)])
 }
 
 async function dismiss(id: string) {
-  if (!canDismissNotice.value) return
+  if (!canDismissNotice.value || dismissing.has(id)) return
+  const current = actor.capture()
+  dismissing.set(id, current)
   try {
     await dismissNotice(id)
-    if (disposed) return
+    if (!current()) return
+    listRead.invalidate()
+    listRevision++
+    loadingMore.value = false
     notices.value = notices.value.filter((item) => item.id !== id)
     if (detailRouteId.value === id) {
       clearDetail()
@@ -387,7 +405,9 @@ async function dismiss(id: string) {
     void refreshUnreadNotifications()
     ElMessage.success('已忽略')
   } catch {
-    if (!disposed) ElMessage.error('忽略通知失败')
+    if (current()) ElMessage.error('忽略通知失败')
+  } finally {
+    if (dismissing.get(id) === current) dismissing.delete(id)
   }
 }
 
@@ -395,11 +415,37 @@ watch(
   detailRouteId,
   (id) => {
     clearDetail()
-    if (id) void loadDetail(id)
+    if (id && actor.can('notice.read.owned')) void loadDetail(id)
   },
   { flush: 'sync' },
 )
 
+function resetList() {
+  listRevision++
+  listRead.reset()
+  loadingMore.value = false
+  nextCursor.value = null
+  hasNext.value = false
+  notices.value = []
+}
+watch(
+  readScope,
+  () => {
+    resetList()
+    void loadNotices()
+  },
+  { flush: 'sync' },
+)
+watch(
+  [sessionGeneration, () => user.value?.id, () => actor.can('notice.read.owned')],
+  () => {
+    resetList()
+    clearDetail()
+    dismissing.clear()
+    if (actor.can('notice.read.owned')) void refreshFirstPage()
+  },
+  { flush: 'sync' },
+)
 onMounted(refreshFirstPage)
 
 onBeforeUnmount(() => {

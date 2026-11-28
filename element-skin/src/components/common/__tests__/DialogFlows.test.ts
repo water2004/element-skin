@@ -226,7 +226,7 @@ async function mount(render: () => VNode) {
   }
   cleanup.push(unmount)
   await settle()
-  return { host, unmount }
+  return { host, unmount, session: useSessionStore(pinia) }
 }
 function dialog() {
   // 两步弹窗切换时，旧层可仍在离场；操作浏览器实际最上面的可见层。
@@ -315,6 +315,41 @@ describe('email settings field hints and grouped save baselines', () => {
     expect(dirtyEmailLabels(smtp)).toEqual([])
     expect(smtp.querySelector('.el-card__header .el-tag')).toBeNull()
     expect(api.saveAdminSettingsGroup).not.toHaveBeenCalled()
+  })
+
+  it('keeps a saved suffix policy confirmed if reading it back fails, without replaying the write', async () => {
+    const mounted = await mount(() => h(AdminEmail))
+    const policy = mounted.host.querySelectorAll<HTMLElement>('.ui-card')[1]!
+    const field = policy.querySelector<HTMLInputElement>('input[placeholder="例如 @qq.com"]')!
+    await input(field, emailDraftChanges.policySuffix)
+    button(policy, '添加').click()
+    await settle()
+    api.getAdminEmailSuffixPolicy.mockRejectedValueOnce(new Error('offline'))
+    button(policy, '保存策略').click()
+    await settle()
+    expect(ElMessage.success).toHaveBeenCalledWith('邮箱后缀策略已保存')
+    expect(ElMessage.warning).toHaveBeenCalledWith('策略已保存，读取最新策略失败，请重新加载')
+    expect(button(policy, '保存策略').disabled).toBe(true)
+    expect(policy.querySelector('.el-card__header .el-tag')).toBeNull()
+    expect(api.putAdminEmailSuffixPolicy).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears the SMTP draft immediately on actor change and ignores the old write completion', async () => {
+    const pending = deferred<void>()
+    api.saveAdminSettingsGroup.mockReturnValueOnce(pending.promise)
+    const mounted = await mount(() => h(AdminEmail))
+    const smtp = mounted.host.querySelector<HTMLElement>('.ui-card')!
+    const password = emailField(smtp, '密码 / 授权码').querySelector<HTMLInputElement>('input')!
+    await input(password, emailDraftChanges.smtp_password)
+    button(smtp, '保存配置').click()
+    await nextTick()
+    mounted.session.generation++
+    await nextTick()
+    expect(password.value).toBe('')
+    pending.resolve()
+    await settle()
+    expect(ElMessage.success).not.toHaveBeenCalledWith('设置已保存')
+    expect(api.saveAdminSettingsGroup).toHaveBeenCalledTimes(1)
   })
 
   it('retains failed SMTP secrets and policy drafts, then clears only each successfully saved group', async () => {
@@ -855,7 +890,7 @@ describe('email changes', () => {
   async function mountEmail() {
     const state = reactive({ open: true })
     const changed = vi.fn()
-    await mount(() =>
+    const mounted = await mount(() =>
       h(EmailChangeDialog, {
         modelValue: state.open,
         'onUpdate:modelValue': (v) => {
@@ -864,7 +899,7 @@ describe('email changes', () => {
         onChanged: changed,
       }),
     )
-    return { state, changed }
+    return { state, changed, session: mounted.session }
   }
   async function fillEmail() {
     await input(
@@ -973,7 +1008,9 @@ describe('email changes', () => {
     expect(mounted.state.open).toBe(true)
     pending.reject(new Error('email unavailable'))
     await settle()
-    expect(ElMessage.error).toHaveBeenLastCalledWith('重设失败: email unavailable')
+    expect(ElMessage.error).toHaveBeenLastCalledWith(
+      '重设失败: email unavailable；未能确认写入结果，请核对后再重试',
+    )
     expect(
       dialog().querySelector<HTMLInputElement>('input[placeholder="请输入新邮箱地址"]')!.value,
     ).toBe('new@example.com')
@@ -1028,6 +1065,83 @@ describe('email changes', () => {
     expect(
       dialog().querySelector<HTMLInputElement>('input[placeholder="请输入新邮箱地址"]')!.value,
     ).toBe('new@example.com')
+  })
+
+  it.each(['generation', 'permission'] as const)(
+    'closes and drops a late email write on %s changes',
+    async (change) => {
+      const pending = deferred<{ data: undefined }>()
+      api.changeEmail.mockReturnValueOnce(pending.promise)
+      const mounted = await mountEmail()
+      await fillEmail()
+      button(dialog(), '确认重设').click()
+      await settle()
+      expect(api.changeEmail).toHaveBeenCalledExactlyOnceWith({
+        email: 'new@example.com',
+        code: 'CODE1234',
+      })
+      if (change === 'generation') mounted.session.generation++
+      else mounted.session.user!.permissions = []
+      await settle()
+      expect(mounted.state.open).toBe(false)
+      pending.resolve({ data: undefined })
+      await settle()
+      expect(mounted.changed).not.toHaveBeenCalled()
+      expect(ElMessage.success).not.toHaveBeenCalled()
+      expect(ElMessage.error).not.toHaveBeenCalled()
+      mounted.session.user!.permissions = [...dialogFlowPermissions]
+      mounted.state.open = true
+      await settle()
+      expect(
+        dialog().querySelector<HTMLInputElement>('input[placeholder="请输入新邮箱地址"]')!.value,
+      ).toBe('')
+      expect(button(dialog(), '取消').disabled).toBe(false)
+    },
+  )
+
+  it('does not let an old email code response unlock the new account request', async () => {
+    const old = deferred<{ data: { ttl: number } }>()
+    const fresh = deferred<{ data: { ttl: number } }>()
+    api.sendEmailChangeCode.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise)
+    const mounted = await mountEmail()
+    await fillEmail()
+    button(dialog(), '发送验证码').click()
+    await settle()
+    mounted.session.generation++
+    await settle()
+    mounted.state.open = true
+    await settle()
+    await fillEmail()
+    button(dialog(), '发送验证码').click()
+    await settle()
+    expect(api.sendEmailChangeCode).toHaveBeenCalledTimes(2)
+    old.resolve({ data: { ttl: 60 } })
+    await settle()
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(button(dialog(), '取消').disabled).toBe(true)
+    expect(button(dialog(), '确认重设').disabled).toBe(true)
+    fresh.reject(new Error('new delivery failed'))
+    await settle()
+    expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith('发送失败: new delivery failed')
+    expect(button(dialog(), '发送验证码').disabled).toBe(false)
+    expect(button(dialog(), '取消').disabled).toBe(false)
+  })
+
+  it('clears the previous account resend cooldown before reopening', async () => {
+    const mounted = await mountEmail()
+    await fillEmail()
+    button(dialog(), '发送验证码').click()
+    await settle()
+    expect(button(dialog(), '60s').disabled).toBe(true)
+    mounted.session.generation++
+    await settle()
+    expect(mounted.state.open).toBe(false)
+    mounted.state.open = true
+    await settle()
+    expect(button(dialog(), '发送验证码').disabled).toBe(false)
+    expect(
+      dialog().querySelector<HTMLInputElement>('input[placeholder="请输入验证码"]')!.value,
+    ).toBe('')
   })
 })
 

@@ -44,10 +44,19 @@
         show-icon
       />
 
-      <el-form v-else :model="form" :rules="rules" ref="formRef" label-position="top" size="large">
+      <el-form
+        v-else
+        :model="form"
+        :rules="rules"
+        ref="formRef"
+        :disabled="blocked"
+        label-position="top"
+        size="large"
+      >
         <el-form-item label="用户名" prop="username">
           <el-input
             v-model="form.username"
+            :validate-event="!blocked"
             name="display_name"
             autocomplete="nickname"
             placeholder="请输入用户名"
@@ -72,6 +81,7 @@
           <div class="flex gap-3 w-full">
             <el-input
               v-model="form.code"
+              :validate-event="!blocked"
               name="verification_code"
               autocomplete="one-time-code"
               placeholder="请输入验证码"
@@ -81,7 +91,7 @@
             <el-button
               type="primary"
               plain
-              :disabled="countdown > 0"
+              :disabled="blocked || countdown > 0"
               :loading="codeLoading"
               @click="sendCode"
               class="h-12 min-w-[120px]"
@@ -94,6 +104,7 @@
         <el-form-item label="密码" prop="password">
           <el-input
             v-model="form.password"
+            :validate-event="!blocked"
             type="password"
             name="password"
             autocomplete="new-password"
@@ -107,6 +118,7 @@
         <el-form-item label="确认密码" prop="confirmPassword">
           <el-input
             v-model="form.confirmPassword"
+            :validate-event="!blocked"
             type="password"
             name="password_confirmation"
             autocomplete="new-password"
@@ -121,6 +133,7 @@
           <div class="w-full">
             <el-input
               v-model="form.invite"
+              :validate-event="!blocked"
               name="invite_code"
               autocomplete="off"
               placeholder="请输入管理员提供的邀请码"
@@ -141,6 +154,7 @@
             size="large"
             @click="register"
             :loading="loading"
+            :disabled="blocked"
             class="w-full"
           >
             {{ loading ? '注册中...' : '注册' }}
@@ -150,7 +164,9 @@
 
       <div class="text-center mt-6 text-[var(--color-text)] text-sm transition-colors">
         <span>已有账号？</span>
-        <el-button link type="primary" @click="$router.push('/login')"> 立即登录 </el-button>
+        <el-button link type="primary" :disabled="busy" @click="$router.push('/login')">
+          立即登录
+        </el-button>
       </div>
     </div>
   </div>
@@ -159,8 +175,7 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { computed, reactive, ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Lock, Ticket, UserFilled, User } from '@element-plus/icons-vue'
 import { getPublicSettings } from '@/api/public'
@@ -170,10 +185,12 @@ import { getErrorMessage } from '@/utils/error'
 import { validateForm } from '@/utils/formValidation'
 import EmailSuffixInput from '@/components/common/EmailSuffixInput.vue'
 import { disabledEmailSuffixPolicy, emailSuffixPolicyError } from '@/utils/emailSuffixPolicy'
+import { useSessionStore } from '@/stores/session'
+import { useCredentialFlow } from '@/composables/useCredentialFlow'
+import { useVerificationCooldown } from '@/composables/useVerificationCooldown'
 
-const router = useRouter()
 const formRef = ref<FormInstance | null>(null)
-const loading = ref(false)
+const session = useSessionStore()
 const settingsLoading = ref(true)
 const settingsError = ref(false)
 const allowRegister = ref(false)
@@ -192,9 +209,23 @@ const requireInvite = ref(false)
 const emailSuffixPolicy = ref<PublicEmailSuffixPolicy>({
   ...disabledEmailSuffixPolicy,
 })
-const codeLoading = ref(false)
-const countdown = ref(0)
-let timer: ReturnType<typeof setInterval> | null = null
+const cooldown = useVerificationCooldown()
+const { countdown } = cooldown
+const context = computed(() => JSON.stringify([session.generation, session.user?.id]))
+const flow = useCredentialFlow(context, () => {
+  Object.assign(form, {
+    username: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    invite: '',
+    code: '',
+  })
+  cooldown.reset()
+  formRef.value?.clearValidate()
+})
+const { busy, blocked, loading, codeLoading } = flow
+let settingsRequest = 0
 
 const rules = computed<FormRules>(() => ({
   username: [
@@ -243,10 +274,14 @@ const rules = computed<FormRules>(() => ({
 }))
 
 async function loadRegistrationSettings() {
+  if (blocked.value) return
+  const current = flow.snapshot()
+  const request = ++settingsRequest
   settingsLoading.value = true
   settingsError.value = false
   try {
     const res = await getPublicSettings()
+    if (!current() || request !== settingsRequest) return
     if (
       typeof res.data.allow_register !== 'boolean' ||
       typeof res.data.require_invite !== 'boolean' ||
@@ -264,72 +299,84 @@ async function loadRegistrationSettings() {
       formRef.value?.clearValidate('invite')
     }
   } catch (e) {
+    if (!current() || request !== settingsRequest) return
     console.error('Failed to fetch settings', e)
     settingsError.value = true
   } finally {
-    settingsLoading.value = false
+    if (current() && request === settingsRequest) settingsLoading.value = false
   }
 }
 
 onMounted(async () => {
   await loadRegistrationSettings()
 })
+watch(context, () => void loadRegistrationSettings())
 
 async function sendCode() {
+  if (
+    settingsLoading.value ||
+    settingsError.value ||
+    !allowRegister.value ||
+    !emailVerifyEnabled.value ||
+    countdown.value > 0
+  )
+    return
+  const current = flow.start('code')
+  if (!current) return
+  const email = form.email
   try {
     if (!formRef.value) return
-    await formRef.value.validateField('email')
-  } catch {
-    ElMessage.warning('请先输入有效的邮箱地址')
-    return
-  }
-
-  try {
-    codeLoading.value = true
+    try {
+      await formRef.value.validateField('email')
+    } catch {
+      if (current()) ElMessage.warning('请先输入有效的邮箱地址')
+      return
+    }
+    if (!current()) return
     await sendVerificationCode({
-      email: form.email,
+      email,
       type: 'register',
     })
+    if (!current()) return
     ElMessage.success('验证码已发送到您的邮箱')
-
-    countdown.value = 60
-    timer = setInterval(() => {
-      countdown.value--
-      if (countdown.value <= 0 && timer) {
-        clearInterval(timer)
-      }
-    }, 1000)
+    cooldown.start(60)
   } catch (e: unknown) {
-    ElMessage.error('发送失败: ' + getErrorMessage(e, '请稍后再试'))
+    if (current()) ElMessage.error('发送失败: ' + getErrorMessage(e, '请稍后再试'))
   } finally {
-    codeLoading.value = false
+    flow.finish(current)
   }
 }
 
 async function register() {
-  if (!(await validateForm(formRef.value))) return
-
-  loading.value = true
+  if (settingsLoading.value || settingsError.value || !allowRegister.value) return
+  const current = flow.start('submit')
+  if (!current) return
+  const payload = {
+    username: form.username,
+    email: form.email,
+    password: form.password,
+    code: form.code,
+    ...(requireInvite.value ? { invite: form.invite } : {}),
+  }
   try {
-    const payload = {
-      username: form.username,
-      email: form.email,
-      password: form.password,
-      code: form.code,
-      ...(requireInvite.value ? { invite: form.invite } : {}),
-    }
-
+    if (!(await validateForm(formRef.value)) || !current()) return
     await apiRegister(payload)
+    if (!current()) return
+    flow.completed.value = true
+    form.password = ''
+    form.confirmPassword = ''
+    form.code = ''
+    form.invite = ''
+    cooldown.reset()
+    formRef.value?.clearValidate()
     ElMessage.success('注册成功！即将跳转到登录页面...')
-
-    // 延迟跳转，让用户看到成功消息
-    setTimeout(() => {
-      router.push('/login')
-    }, 1500)
+    await flow.navigateAfterSuccess('/login', '注册已成功，但页面跳转失败，请手动前往登录页', {
+      delay: 1500,
+    })
   } catch (e: unknown) {
-    ElMessage.error('注册失败: ' + getErrorMessage(e, '注册失败'))
+    if (current()) ElMessage.error('注册失败: ' + flow.writeFailure(e, '注册失败'))
   } finally {
-    loading.value = false
+    flow.finish(current)
   }
 }
 </script>

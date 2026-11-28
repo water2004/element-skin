@@ -27,7 +27,7 @@
 
     <div
       class="min-h-[400px]"
-      v-loading="loading || sessionPending"
+      v-loading="(loading && !listConfirmed) || sessionPending"
       element-loading-background="transparent"
     >
       <div
@@ -47,7 +47,7 @@
       </div>
 
       <el-empty
-        v-else-if="!loading && !sessionPending"
+        v-else-if="(listConfirmed || !loading) && !sessionPending"
         :description="listError || (canRead ? '暂无角色数据' : '无权读取角色列表')"
         :image-size="80"
       />
@@ -114,9 +114,10 @@ const canUpdate = computed(() => session.user?.permissions?.includes('profile.up
 const canDelete = computed(() => session.user?.permissions?.includes('profile.delete.any') ?? false)
 
 const profiles = ref<Profile[]>([])
-const profilesPagination = useCursorPagination<Profile>(20)
+const profilesPagination = useCursorPagination<Profile>()
 const limit = profilesPagination.limit
 const loading = ref(false)
+const listConfirmed = ref(false)
 const listError = ref('')
 let listRequest = 0
 const searchQuery = ref('')
@@ -154,6 +155,7 @@ async function refreshProfiles() {
     )
     if (!current()) return
     profiles.value = res.data.items
+    listConfirmed.value = true
     profilesPagination.setPageData(res.data)
   } catch {
     if (!current()) return
@@ -171,22 +173,42 @@ async function refreshFromFirst() {
   await refreshProfiles()
 }
 
-async function handleNextPage() {
-  if (!(await viewer.allowChange())) return
-  await profilesPagination.goToNextPage(async (cursor, pageLimit) => {
-    const res = await getAdminProfiles(buildSearchParams({ cursor, limit: pageLimit }))
-    profiles.value = res.data.items
-    return res.data
-  })
+async function changePage(direction: 'next' | 'prev') {
+  if (!canRead.value) return
+  const actor = `${session.generation}:${session.user?.id ?? ''}`
+  const request = listRequest
+  if (
+    !(await viewer.allowChange()) ||
+    viewer.busy.value ||
+    request !== listRequest ||
+    actor !== `${session.generation}:${session.user?.id ?? ''}` ||
+    !canRead.value
+  )
+    return
+  const active = viewer.snapshot()
+  const current = () => active() && request === listRequest && canRead.value
+  const fetchPage =
+    direction === 'next' ? profilesPagination.goToNextPage : profilesPagination.goToPrevPage
+  try {
+    const response = await fetchPage(async (cursor, pageLimit) => {
+      const res = await getAdminProfiles(buildSearchParams({ cursor, limit: pageLimit }))
+      return res.data
+    }, current)
+    if (!response || !current()) return
+    profiles.value = response.items
+  } catch {
+    if (!current()) return
+    listError.value = '加载角色列表失败'
+    ElMessage.error(listError.value)
+  }
 }
 
-async function handlePrevPage() {
-  if (!(await viewer.allowChange())) return
-  await profilesPagination.goToPrevPage(async (cursor, pageLimit) => {
-    const res = await getAdminProfiles(buildSearchParams({ cursor, limit: pageLimit }))
-    profiles.value = res.data.items
-    return res.data
-  })
+function handleNextPage() {
+  return changePage('next')
+}
+
+function handlePrevPage() {
+  return changePage('prev')
 }
 
 async function handlePageSizeChange(value: number) {
@@ -198,6 +220,8 @@ async function handlePageSizeChange(value: number) {
 async function handleSearch() {
   if (!(await viewer.allowChange())) return
   activeSearchQuery.value = searchQuery.value.trim()
+  listConfirmed.value = false
+  profiles.value = []
   profilesPagination.reset()
   refreshProfiles()
 }
@@ -206,6 +230,8 @@ async function handleClearSearch() {
   if (!(await viewer.allowChange())) return
   searchQuery.value = ''
   activeSearchQuery.value = ''
+  listConfirmed.value = false
+  profiles.value = []
   profilesPagination.reset()
   refreshProfiles()
 }
@@ -291,11 +317,12 @@ async function confirmDeleteRole() {
 }
 
 watch(
-  [() => session.user?.id, canRead],
+  [() => `${session.generation}:${session.user?.id ?? ''}`, canRead],
   ([id, allowed], previous) => {
     if (previous && (previous[0] !== id || !allowed)) {
       showPreview.value = false
       selectedProfile.value = null
+      listConfirmed.value = false
       profiles.value = []
     }
     if (allowed) void refreshFromFirst()

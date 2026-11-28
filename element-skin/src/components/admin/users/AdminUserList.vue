@@ -27,7 +27,16 @@
       <AdminUserTable
         :users="users"
         :disabled="blocked"
-        :loading="loading"
+        :loading="loading && !confirmed"
+        :empty-text="
+          !canReadUsers
+            ? '当前权限不能读取用户'
+            : readFailed
+              ? '用户列表读取失败'
+              : confirmed
+                ? '暂无用户'
+                : '读取中'
+        "
         :user-avatars="userAvatars"
         @manage="showUserDetailDialog"
       />
@@ -133,7 +142,7 @@ import {
 } from '@/components/admin/users/userListDisplay'
 
 const users = ref<User[]>([])
-const usersPagination = useCursorPagination<User>(20)
+const usersPagination = useCursorPagination<User>()
 const limit = usersPagination.limit
 const loading = ref(false)
 const searchQuery = ref('')
@@ -146,7 +155,8 @@ const actorKey = computed(() =>
   loggedInUser.value ? `${sessionStore.generation}:${loggedInUser.value.id}` : null,
 )
 let usersRead = 0
-const staleUserPage = Symbol('stale user page')
+const readFailed = ref(false)
+const confirmed = ref(false)
 const {
   flow: detail,
   blocked,
@@ -205,20 +215,18 @@ async function readUsersPage(params: UserQueryParams, silent = false) {
   const request = ++usersRead
   const current = () => request === usersRead && actor === actorKey.value && canReadUsers.value
   loading.value = true
-  usersPagination.isLoading.value = true
   try {
     const res = await getUsers(params)
     if (!current()) return null
-    users.value = res.data.items
+    confirmed.value = true
+    readFailed.value = false
     return res.data
   } catch {
+    if (current()) readFailed.value = true
     if (current() && !silent) ElMessage.error('加载用户列表失败')
     return null
   } finally {
-    if (current()) {
-      loading.value = false
-      usersPagination.isLoading.value = false
-    }
+    if (current()) loading.value = false
   }
 }
 
@@ -228,6 +236,7 @@ async function refreshUsers(silent = false) {
     silent,
   )
   if (!page) return false
+  users.value = page.items
   usersPagination.setPageData(page)
   return true
 }
@@ -249,16 +258,28 @@ async function loadAvatarsForUsers(userList: User[]) {
 
 async function changeUsersPage(direction: 'prev' | 'next') {
   if (loading.value) return
-  const read = async (cursor: string | null, pageLimit: number) => {
-    const page = await readUsersPage(buildSearchParams({ cursor, limit: pageLimit }))
-    if (!page) throw staleUserPage
-    return page
-  }
+  const owner = ++usersRead
+  const actor = actorKey.value
+  const current = () => owner === usersRead && actor === actorKey.value && canReadUsers.value
+  const move = direction === 'next' ? usersPagination.goToNextPage : usersPagination.goToPrevPage
+  loading.value = true
   try {
-    if (direction === 'next') await usersPagination.goToNextPage(read)
-    else await usersPagination.goToPrevPage(read)
-  } catch (error) {
-    if (error !== staleUserPage) ElMessage.error('加载用户列表失败')
+    const page = await move(
+      async (cursor, limit) => (await getUsers(buildSearchParams({ cursor, limit }))).data,
+      current,
+    )
+    if (page && current()) {
+      users.value = page.items
+      readFailed.value = false
+      confirmed.value = true
+    }
+  } catch {
+    if (current()) {
+      readFailed.value = true
+      ElMessage.error('加载用户列表失败')
+    }
+  } finally {
+    if (current()) loading.value = false
   }
 }
 const handleUsersNextPage = () => changeUsersPage('next')
@@ -270,6 +291,8 @@ async function handleUsersPageSizeChange(value: number) {
 }
 
 function handleSearch() {
+  confirmed.value = false
+  users.value = []
   activeSearchQuery.value = searchQuery.value.trim()
   usersPagination.reset()
   refreshUsers()
@@ -277,6 +300,8 @@ function handleSearch() {
 
 function handleClearSearch() {
   searchQuery.value = ''
+  confirmed.value = false
+  users.value = []
   activeSearchQuery.value = ''
   usersPagination.reset()
   refreshUsers()
@@ -292,6 +317,7 @@ onBeforeUnmount(() => {
 watch([actorKey, canReadUsers], () => {
   usersRead++
   users.value = []
+  confirmed.value = readFailed.value = false
   usersPagination.reset()
   loading.value = false
   if (actorKey.value) void refreshUsersFromFirst()

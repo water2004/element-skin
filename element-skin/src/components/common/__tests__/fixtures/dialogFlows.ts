@@ -1,6 +1,21 @@
 import type { HomepageMedia, Profile } from '@/api/types'
 
 export const dialogFlowPermissions = [
+  'account.update.self',
+  'notice.read.any',
+  'notice.create.any',
+  'notice.update.any',
+  'notice.delete.any',
+  'invite.read.any',
+  'invite.create.any',
+  'invite.delete.any',
+  'homepage_media.read.any',
+  'homepage_media.update.any',
+  'homepage_media.create.any',
+  'homepage_media.delete.any',
+  'site_settings.read.any',
+  'site_settings.update.any',
+
   'profile.create.owned',
   'profile.update.any',
   'profile.read.any',

@@ -29,10 +29,11 @@ function deferred() {
 async function mountPage() {
   const dirty = ref(false)
   const busy = ref(false)
+  const context = ref(0)
   let confirmReload!: () => Promise<boolean>
   const editor = defineComponent({
     setup() {
-      const guard = useUnsavedChangesGuard({ dirty, busy })
+      const guard = useUnsavedChangesGuard({ dirty, busy, context })
       confirmReload = guard.confirmReload
       return () => h('input', { value: dirty.value ? 'draft' : 'saved' })
     },
@@ -54,7 +55,7 @@ async function mountPage() {
     app.unmount()
     host.remove()
   })
-  return { dirty, busy, router, host, reload: () => confirmReload() }
+  return { dirty, busy, context, router, host, reload: () => confirmReload() }
 }
 
 function unload() {
@@ -109,6 +110,26 @@ describe('unsaved page navigation', () => {
     pending.resolve('confirm')
     await Promise.all([first, second])
     expect(page.router.currentRoute.value.path).toBe('/third')
+  })
+
+  it('ignores the old discard decision after the draft owner changes', async () => {
+    const old = deferred()
+    const fresh = deferred()
+    const confirm = vi
+      .spyOn(ElMessageBox, 'confirm')
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(fresh.promise)
+    const page = await mountPage()
+    page.dirty.value = true
+    const first = page.reload()
+    page.context.value++
+    const second = page.reload()
+    old.resolve('confirm')
+    expect(await first).toBe(false)
+    const third = page.reload()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    fresh.resolve('confirm')
+    expect(await Promise.all([second, third])).toEqual([true, true])
   })
 
   it('does not discard fields when a later navigation guard aborts', async () => {

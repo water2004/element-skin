@@ -22,8 +22,7 @@ async function refreshUnreadNotifications() {
         res.data.page_size > 0 || res.data.has_next || res.data.items.length > 0
     })
     .catch(() => {
-      if (generation !== refreshGeneration) return
-      hasUnreadNotifications.value = false
+      // Keep the last confirmed badge until the next read or session reset.
     })
     .finally(() => {
       if (generation !== refreshGeneration) return

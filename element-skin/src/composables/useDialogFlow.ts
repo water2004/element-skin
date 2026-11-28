@@ -2,6 +2,7 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useUnsavedChangesGuard } from './useUnsavedChangesGuard'
 
 interface DialogFlowOptions {
+  open?: Ref<boolean>
   actorKey: Readonly<Ref<string | null>>
   allowed: Readonly<Ref<boolean>>
   dirty: Readonly<Ref<boolean>>
@@ -9,14 +10,23 @@ interface DialogFlowOptions {
 }
 
 /** One explicit-submit dialog's draft, request lifetime and page-leave protection. */
-export function useDialogFlow({ actorKey, allowed, dirty, reset }: DialogFlowOptions) {
-  const open = ref(false)
+export function useDialogFlow({
+  open = ref(false),
+  actorKey,
+  allowed,
+  dirty,
+  reset,
+}: DialogFlowOptions) {
   const busy = ref(false)
   const hasChanges = computed(() => open.value && dirty.value)
   let revision = 0
   let disposed = false
 
-  useUnsavedChangesGuard({ dirty: hasChanges, busy })
+  useUnsavedChangesGuard({
+    context: computed(() => [open.value, actorKey.value, allowed.value]),
+    dirty: hasChanges,
+    busy,
+  })
 
   watch(
     [open, actorKey, allowed],

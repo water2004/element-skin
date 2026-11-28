@@ -39,7 +39,7 @@
       role="region"
       aria-label="材质列表"
       :aria-busy="loading"
-      v-loading="loading || sessionPending"
+      v-loading="(loading && !listConfirmed) || sessionPending"
       element-loading-background="transparent"
     >
       <div
@@ -62,7 +62,7 @@
         </TextureCard>
       </div>
       <el-empty
-        v-else-if="!loading && !sessionPending"
+        v-else-if="(listConfirmed || !loading) && !sessionPending"
         :description="listError || (canRead ? '暂无材质数据' : '无权读取材质列表')"
         :image-size="80"
       />
@@ -181,9 +181,10 @@ const canEditVisibility = computed(() => permissions.value.has('texture.update_v
 const canDelete = computed(() => permissions.value.has('texture.delete.any'))
 
 const textures = ref<Texture[]>([])
-const pagination = useCursorPagination<Texture>(20)
+const pagination = useCursorPagination<Texture>()
 const limit = pagination.limit
 const loading = ref(true)
+const listConfirmed = ref(false)
 const listError = ref('')
 let listRequest = 0
 const searchQuery = ref('')
@@ -223,6 +224,7 @@ async function fetchTextures() {
     )
     if (!current()) return
     textures.value = res.data.items
+    listConfirmed.value = true
     pagination.setPageData(res.data)
   } catch {
     if (!current()) return
@@ -240,27 +242,48 @@ async function refreshTexturesFromFirst() {
   await fetchTextures()
 }
 
-async function handleNextPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToNextPage(async (cursor, pageLimit) => {
-    const res = await getAdminTextures(buildSearchParams({ cursor, limit: pageLimit }))
-    textures.value = res.data.items
-    return res.data
-  })
+async function changePage(direction: 'next' | 'prev') {
+  if (!canRead.value) return
+  const actor = `${session.generation}:${session.user?.id ?? ''}`
+  const request = listRequest
+  if (
+    !(await viewer.allowChange()) ||
+    viewer.busy.value ||
+    request !== listRequest ||
+    actor !== `${session.generation}:${session.user?.id ?? ''}` ||
+    !canRead.value
+  )
+    return
+  const active = viewer.snapshot()
+  const current = () => active() && request === listRequest && canRead.value
+  const fetchPage = direction === 'next' ? pagination.goToNextPage : pagination.goToPrevPage
+  try {
+    const response = await fetchPage(async (cursor, pageLimit) => {
+      const res = await getAdminTextures(buildSearchParams({ cursor, limit: pageLimit }))
+      return res.data
+    }, current)
+    if (!response || !current()) return
+    textures.value = response.items
+  } catch {
+    if (!current()) return
+    listError.value = '加载材质列表失败'
+    ElMessage.error(listError.value)
+  }
 }
 
-async function handlePrevPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToPrevPage(async (cursor, pageLimit) => {
-    const res = await getAdminTextures(buildSearchParams({ cursor, limit: pageLimit }))
-    textures.value = res.data.items
-    return res.data
-  })
+function handleNextPage() {
+  return changePage('next')
+}
+
+function handlePrevPage() {
+  return changePage('prev')
 }
 
 async function handleSearch() {
   if (!(await viewer.allowChange())) return
   activeSearchQuery.value = searchQuery.value.trim()
+  listConfirmed.value = false
+  textures.value = []
   pagination.reset()
   fetchTextures()
 }
@@ -269,6 +292,8 @@ async function handleClearSearch() {
   if (!(await viewer.allowChange())) return
   searchQuery.value = ''
   activeSearchQuery.value = ''
+  listConfirmed.value = false
+  textures.value = []
   pagination.reset()
   fetchTextures()
 }
@@ -281,6 +306,8 @@ async function handlePageSizeChange(value: number) {
 
 async function handleTypeFilterChange() {
   if (!(await viewer.allowChange())) return
+  listConfirmed.value = false
+  textures.value = []
   pagination.reset()
   fetchTextures()
 }
@@ -386,11 +413,12 @@ async function confirmForceDelete() {
 }
 
 watch(
-  [() => session.user?.id, canRead],
+  [() => `${session.generation}:${session.user?.id ?? ''}`, canRead],
   ([id, allowed], previous) => {
     if (previous && (previous[0] !== id || !allowed)) {
       showPreview.value = false
       selectedItem.value = null
+      listConfirmed.value = false
       textures.value = []
     }
     if (allowed) void refreshTexturesFromFirst()

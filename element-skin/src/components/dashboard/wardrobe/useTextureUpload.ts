@@ -25,7 +25,11 @@ export function useTextureUpload({ actorKey, allowed, onUploaded }: TextureUploa
   let revision = 0
   let disposed = false
 
-  useUnsavedChangesGuard({ dirty, busy: uploading })
+  useUnsavedChangesGuard({
+    context: computed(() => [open.value, actorKey.value, allowed.value]),
+    dirty,
+    busy: uploading,
+  })
 
   function reset() {
     form.value = createDefaultUploadForm()

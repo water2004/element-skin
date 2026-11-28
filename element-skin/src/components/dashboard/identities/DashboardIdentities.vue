@@ -8,13 +8,24 @@
           variant="primary"
           hover-effect
           :icon="Plus"
-          :disabled="!linkProviders.length"
-          @click="showAddIdentityDialog = true"
+          :disabled="blocked || !linkProviders.length"
+          @click="openAddIdentity"
         >
           添加身份
         </UiButton></template
       ></PageHeader
     >
+
+    <div v-if="readError" class="mb-5 space-y-3">
+      <el-alert
+        title="无法加载完整身份信息"
+        :description="readError"
+        type="error"
+        :closable="false"
+        show-icon
+      />
+      <UiButton :disabled="busy || loading" @click="reload">重新加载</UiButton>
+    </div>
 
     <div v-loading="loading" class="min-h-[280px]">
       <div v-if="identityGroups.length" class="grid gap-5">
@@ -38,6 +49,7 @@
           :can-delete="canDeleteIdentity"
           :authorizing-provider-id="authorizingProviderId"
           :reconnecting-identity-id="reconnectingIdentityId"
+          :busy="blocked"
           @add="connectProvider"
           @reconnect="reconnectIdentity"
           @rename="renameIdentity"
@@ -46,12 +58,13 @@
         />
       </div>
 
-      <el-empty v-else-if="!loading" description="尚未连接外部身份">
+      <el-empty v-else-if="!loading && !readError" description="尚未连接外部身份">
         <UiButton
           hover-effect
           variant="primary"
           v-if="canCreateIdentity && linkProviders.length"
-          @click="showAddIdentityDialog = true"
+          :disabled="blocked"
+          @click="openAddIdentity"
         >
           添加第一个身份
         </UiButton>
@@ -63,6 +76,7 @@
       :providers="linkProviders"
       :identities="identities"
       :authorizing-provider-id="authorizingProviderId"
+      :busy="busy"
       @connect="connectProvider"
     />
   </PageContainer>
@@ -71,45 +85,41 @@
 <script setup lang="ts">
 import PageContainer from '@/components/common/PageContainer.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import AddIdentityDialog from './AddIdentityDialog.vue'
 import IdentityProviderSection from './IdentityProviderSection.vue'
-import {
-  deleteExternalIdentity,
-  getExternalIdentities,
-  getIdentityProviders,
-  patchExternalIdentity,
-  startIdentityAuthorization,
-} from '@/api/identity'
-import { getOfficialProfileBindings } from '@/api/official-profiles'
-import type { ExternalIdentity, IdentityProvider, OfficialProfileBinding } from '@/api/types'
 import type { IdentityProviderGroup } from './viewTypes'
-import { useSessionStore } from '@/stores/session'
-import { storeToRefs } from 'pinia'
-import { getApiErrorMessage, getErrorMessage, type ApiErrorDescriptor } from '@/utils/error'
+import { useIdentityManagement } from './useIdentityManagement'
+import { getApiErrorMessage, type ApiErrorDescriptor } from '@/utils/error'
 
-const { user } = storeToRefs(useSessionStore())
 const route = useRoute()
 const router = useRouter()
-const loading = ref(false)
-const showAddIdentityDialog = ref(false)
-const authorizingProviderId = ref('')
-const reconnectingIdentityId = ref('')
-const providers = ref<IdentityProvider[]>([])
-const identities = ref<ExternalIdentity[]>([])
-const bindings = ref<OfficialProfileBinding[]>([])
-
-const permissions = computed(() => new Set(user.value?.permissions || []))
-const canReadIdentity = computed(() => permissions.value.has('external_identity.read.owned'))
-const canReadOfficialProfile = computed(() => permissions.value.has('official_profile.read.owned'))
-const canCreateIdentity = computed(() => permissions.value.has('external_identity.create.owned'))
-const canUpdateIdentity = computed(() => permissions.value.has('external_identity.update.owned'))
-const canDeleteIdentity = computed(() => permissions.value.has('external_identity.delete.owned'))
-const linkProviders = computed(() => providers.value.filter((provider) => provider.link_enabled))
+const {
+  providers,
+  identities,
+  bindings,
+  loading,
+  readError,
+  busy,
+  blocked,
+  showAddIdentityDialog,
+  authorizingProviderId,
+  reconnectingIdentityId,
+  linkProviders,
+  canCreateIdentity,
+  canUpdateIdentity,
+  canDeleteIdentity,
+  openAddIdentity,
+  connectProvider,
+  reconnectIdentity,
+  renameIdentity,
+  removeIdentity,
+  reload,
+} = useIdentityManagement((url) => window.location.assign(url))
 const reauthorizationCount = computed(
   () =>
     identities.value.filter(
@@ -143,87 +153,8 @@ const identityGroups = computed<IdentityProviderGroup[]>(() => {
   })
 })
 
-async function loadIdentityState() {
-  loading.value = true
-  try {
-    const [providerResponse, identityResponse, bindingResponse] = await Promise.all([
-      getIdentityProviders(),
-      canReadIdentity.value ? getExternalIdentities() : Promise.resolve(null),
-      canReadOfficialProfile.value ? getOfficialProfileBindings() : Promise.resolve(null),
-    ])
-    providers.value = providerResponse.data.items
-    identities.value = identityResponse?.data.items || []
-    bindings.value = bindingResponse?.data.items || []
-  } catch (error: unknown) {
-    ElMessage.error('加载身份失败: ' + getErrorMessage(error, '加载失败'))
-  } finally {
-    loading.value = false
-  }
-}
-
-async function connectProvider(providerId: string) {
-  if (authorizingProviderId.value) return
-  try {
-    authorizingProviderId.value = providerId
-    const response = await startIdentityAuthorization({ provider_id: providerId, intent: 'link' })
-    window.location.assign(response.data.authorization_url)
-  } catch (error: unknown) {
-    authorizingProviderId.value = ''
-    ElMessage.error('无法连接身份: ' + getErrorMessage(error, '无法开始授权'))
-  }
-}
-
-async function reconnectIdentity(identity: ExternalIdentity) {
-  try {
-    reconnectingIdentityId.value = identity.id
-    const response = await startIdentityAuthorization({
-      provider_id: identity.provider_id,
-      intent: 'link',
-      identity_id: identity.id,
-    })
-    window.location.assign(response.data.authorization_url)
-  } catch (error: unknown) {
-    reconnectingIdentityId.value = ''
-    ElMessage.error('无法重新连接: ' + getErrorMessage(error, '无法开始授权'))
-  }
-}
-
-async function renameIdentity(identity: ExternalIdentity) {
-  try {
-    const result = await ElMessageBox.prompt('设置一个只在本站显示的标签', '修改身份标签', {
-      inputValue: identity.label,
-      inputPlaceholder: identity.display_name || identity.email || identity.provider_name,
-      inputValidator: (value) =>
-        [...String(value || '')].length <= 80 || '标签长度不能超过 80 个字符',
-    })
-    await patchExternalIdentity(identity.id, { label: result.value.trim() })
-    ElMessage.success('身份标签已更新')
-    await loadIdentityState()
-  } catch (error: unknown) {
-    if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error('更新失败: ' + getErrorMessage(error, '更新失败'))
-    }
-  }
-}
-
-async function removeIdentity(identity: ExternalIdentity) {
-  try {
-    await ElMessageBox.confirm(
-      '删除身份会同时解除它关联的正版角色关系，但不会删除任何本站角色。此操作不可撤销。',
-      '删除外部身份',
-      { type: 'warning', confirmButtonText: '删除身份', cancelButtonText: '取消' },
-    )
-    await deleteExternalIdentity(identity.id)
-    ElMessage.success('身份已删除')
-    await loadIdentityState()
-  } catch (error: unknown) {
-    if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error('删除失败: ' + getErrorMessage(error, '删除失败'))
-    }
-  }
-}
-
 function goToRoles() {
+  if (busy.value) return
   void router.push('/dashboard/roles')
 }
 
@@ -244,7 +175,6 @@ onMounted(async () => {
     delete query.linked_identity_id
     await router.replace({ query })
   }
-  await loadIdentityState()
 })
 
 function identityRedirectError(): ApiErrorDescriptor | null {

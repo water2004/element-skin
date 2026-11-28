@@ -7,23 +7,45 @@
       <div class="url-grid">
         <div class="url-item">
           <label>Session URL</label>
-          <el-input v-model="row.session_url" placeholder="https://sessionserver.mojang.com" />
+          <el-input
+            :disabled="!canEdit"
+            v-model="row.session_url"
+            placeholder="https://sessionserver.mojang.com"
+          />
         </div>
         <div class="url-item">
           <label>Account URL</label>
-          <el-input v-model="row.account_url" placeholder="https://api.mojang.com" />
+          <el-input
+            :disabled="!canEdit"
+            v-model="row.account_url"
+            placeholder="https://api.mojang.com"
+          />
         </div>
         <div class="url-item">
           <label>Services URL</label>
-          <el-input v-model="row.services_url" placeholder="https://api.minecraftservices.com" />
+          <el-input
+            :disabled="!canEdit"
+            v-model="row.services_url"
+            placeholder="https://api.minecraftservices.com"
+          />
         </div>
         <div class="url-item">
           <label>材质域名 (逗号分隔)</label>
-          <el-input v-model="row.skin_domains_text" placeholder="textures.minecraft.net" />
+          <el-input
+            :disabled="!canEdit"
+            v-model="row.skin_domains_text"
+            placeholder="textures.minecraft.net"
+          />
         </div>
         <div class="url-item">
           <label>缓存 TTL (秒)</label>
-          <el-input-number v-model="row.cache_ttl" :min="0" :controls="true" class="w-full" />
+          <el-input-number
+            :disabled="!canEdit"
+            v-model="row.cache_ttl"
+            :min="0"
+            :controls="true"
+            class="w-full"
+          />
         </div>
       </div>
     </div>
@@ -35,7 +57,7 @@
       <div class="features-panel">
         <div class="feature-card-item" :class="{ active: row.enable_profile }">
           <div class="flex items-start gap-3">
-            <el-switch v-model="row.enable_profile" />
+            <el-switch :disabled="!canEdit" v-model="row.enable_profile" />
             <div class="flex flex-col">
               <span class="text-sm font-semibold text-[var(--color-heading)]">Profile 转发</span>
               <span class="text-[11px] text-[var(--color-text-light)] mt-1"
@@ -46,7 +68,7 @@
         </div>
         <div class="feature-card-item" :class="{ active: row.enable_hasjoined }">
           <div class="flex items-start gap-3">
-            <el-switch v-model="row.enable_hasjoined" />
+            <el-switch :disabled="!canEdit" v-model="row.enable_hasjoined" />
             <div class="flex flex-col">
               <span class="text-sm font-semibold text-[var(--color-heading)]">Auth 认证回退</span>
               <span class="text-[11px] text-[var(--color-text-light)] mt-1"
@@ -57,7 +79,11 @@
         </div>
         <div class="feature-card-item" :class="{ active: row.enable_whitelist }">
           <div class="flex items-start gap-3">
-            <el-switch v-model="row.enable_whitelist" @change="handleWhitelistToggle" />
+            <el-switch
+              :disabled="!canEdit"
+              v-model="row.enable_whitelist"
+              @change="handleWhitelistToggle"
+            />
             <div class="flex flex-col">
               <span class="text-sm font-semibold text-[var(--color-heading)]">开启白名单</span>
               <span class="text-[11px] text-[var(--color-text-light)] mt-1"
@@ -76,15 +102,24 @@
             端点白名单列表
             <DirtyTag :visible="hasWhitelistChanges(row)" />
           </div>
+          <el-button
+            v-if="!row._loaded && row.id && canRead"
+            link
+            @click="emit('loadWhitelist', row)"
+            >加载白名单</el-button
+          >
           <div class="add-user-form-box">
             <el-input
+              :disabled="!canAdd || !row._loaded"
               v-model="row._new_user"
               placeholder="输入 Minecraft ID"
               size="small"
               @keyup.enter="emit('addUser', row)"
             >
               <template #append>
-                <el-button @click="emit('addUser', row)">添加</el-button>
+                <el-button :disabled="!canAdd || !row._loaded" @click="emit('addUser', row)"
+                  >添加</el-button
+                >
               </template>
             </el-input>
           </div>
@@ -101,6 +136,7 @@
             <template #default="scope">
               <el-button
                 type="danger"
+                :disabled="!canRemove"
                 :icon="Delete"
                 size="small"
                 @click="emit('removeUser', row, scope.row.username)"
@@ -121,6 +157,7 @@ import type { FallbackRow } from '@/components/admin/mojang/types'
 import { hasWhitelistChanges } from '@/components/admin/mojang/whitelist'
 import DirtyTag from '@/components/common/DirtyTag.vue'
 
+defineProps<{ canRead: boolean; canEdit: boolean; canAdd: boolean; canRemove: boolean }>()
 const row = defineModel<FallbackRow>('row', { required: true })
 
 const emit = defineEmits<{

@@ -118,7 +118,7 @@ describe('notification route and request boundaries', () => {
     try {
       api.getNotices.mockReturnValueOnce(pending.promise)
       const button = Array.from(mounted.root.querySelectorAll('button')).find(
-        (item) => item.textContent?.trim() === '刷新',
+        (item) => item.textContent?.trim() === '更新通知',
       )!
       button.click()
       await nextTick()
@@ -135,6 +135,30 @@ describe('notification route and request boundaries', () => {
       expect(mounted.root.querySelectorAll('.notification-item')).toHaveLength(2)
     } finally {
       pending.resolve({ data: noticesPage })
+      mounted.unmount()
+    }
+  })
+
+  it('retains a confirmed empty list on refresh and reports refresh failure separately', async () => {
+    api.getNotices.mockResolvedValueOnce({ data: { ...noticesPage, items: [] } })
+    const mounted = await mountNotices()
+    const pending = deferred<{ data: typeof noticesPage }>()
+    try {
+      const empty = mounted.root.querySelector('.el-empty')!
+      expect(empty.textContent).toContain('暂无通知')
+      api.getNotices.mockReturnValueOnce(pending.promise)
+      Array.from(mounted.root.querySelectorAll('button'))
+        .find((item) => item.textContent?.trim() === '更新通知')!
+        .click()
+      await nextTick()
+      expect(mounted.root.querySelector('.el-empty')).toBe(empty)
+      pending.reject(new Error('offline'))
+      await flushUI()
+      expect(mounted.root.querySelector('.el-empty')).toBe(empty)
+      expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain(
+        '通知列表读取失败',
+      )
+    } finally {
       mounted.unmount()
     }
   })
@@ -289,7 +313,7 @@ describe('notification route and request boundaries', () => {
       const mounted = await mountNotices('/notifications/notice-a')
       try {
         Array.from(mounted.root.querySelectorAll('button'))
-          .find((button) => button.textContent?.trim() === '刷新')!
+          .find((button) => button.textContent?.trim() === '更新通知')!
           .click()
         await flushUI()
         if (outcome === 'success')

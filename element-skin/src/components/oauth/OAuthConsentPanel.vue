@@ -89,8 +89,8 @@
     </section>
 
     <div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-      <el-button :disabled="deciding" @click="emit('deny')">{{ denyLabel }}</el-button>
-      <el-button type="primary" :loading="deciding" @click="emit('approve')">
+      <el-button :disabled="disabled || deciding" @click="emit('deny')">{{ denyLabel }}</el-button>
+      <el-button type="primary" :disabled="disabled" :loading="deciding" @click="emit('approve')">
         {{ approveLabel }}
       </el-button>
     </div>
@@ -114,6 +114,7 @@ withDefaults(
     oidcScopes?: string[]
     requestDetails?: OAuthConsentDetail[]
     deciding?: boolean
+    disabled?: boolean
     approveLabel?: string
     denyLabel?: string
   }>(),
@@ -121,6 +122,7 @@ withDefaults(
     requestDetails: () => [],
     oidcScopes: () => [],
     deciding: false,
+    disabled: false,
     approveLabel: '允许',
     denyLabel: '拒绝',
   },

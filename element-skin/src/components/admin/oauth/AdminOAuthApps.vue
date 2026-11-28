@@ -3,7 +3,12 @@
     <PageHeader title="第三方应用" subtitle="查看、审核和停用全站已注册的第三方应用">
       <template #icon><Link /></template>
       <template #actions>
-        <UiButton loading-mode="icon" :icon="Refresh" :loading="loading" @click="loadData">
+        <UiButton
+          loading-mode="icon"
+          :icon="Refresh"
+          :loading="loading || grantsLoading"
+          @click="loadData"
+        >
           刷新
         </UiButton>
       </template>
@@ -11,7 +16,7 @@
 
     <UiCard v-if="canReadApps" shadow="never">
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <UiSegmented v-model="status" @change="loadApps">
+        <UiSegmented v-model="status" @change="changeStatus">
           <el-radio-button
             v-for="option in statusOptions"
             :key="option.value"
@@ -26,7 +31,7 @@
       <el-table
         :data="apps"
         class="modern-table w-full"
-        v-loading="loading"
+        v-loading="loading && !appRead.confirmed.value"
         @row-click="openDetails"
       >
         <el-table-column label="应用" min-width="280">
@@ -76,8 +81,13 @@
             >
           </template>
         </el-table-column>
+        <template #empty
+          ><span v-if="appRead.failed.value">读取失败，请重试</span
+          ><el-empty v-else-if="appRead.confirmed.value" description="暂无第三方应用" /><span v-else
+            >读取中</span
+          ></template
+        >
       </el-table>
-      <el-empty v-if="!loading && apps.length === 0" description="暂无第三方应用" />
     </UiCard>
 
     <UiCard v-if="canReadGrants" shadow="never" class="mt-6">
@@ -93,7 +103,11 @@
         </div>
       </template>
 
-      <el-table :data="grants" class="modern-table w-full" v-loading="grantsLoading">
+      <el-table
+        :data="grants"
+        class="modern-table w-full"
+        v-loading="grantsLoading && !grantRead.confirmed.value"
+      >
         <el-table-column label="应用" min-width="220">
           <template #default="{ row }">
             <div class="flex min-w-0 flex-col">
@@ -159,8 +173,13 @@
             </el-button>
           </template>
         </el-table-column>
+        <template #empty
+          ><span v-if="grantRead.failed.value">读取失败，请重试</span
+          ><el-empty v-else-if="grantRead.confirmed.value" description="暂无用户授权" /><span v-else
+            >读取中</span
+          ></template
+        >
       </el-table>
-      <el-empty v-if="!grantsLoading && grants.length === 0" description="暂无用户授权" />
     </UiCard>
 
     <AdminOAuthAppDetailDialog
@@ -176,6 +195,7 @@
 </template>
 
 <script setup lang="ts">
+import { useReadState } from '@/composables/useReadState'
 import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -216,10 +236,12 @@ const canReadPermissionCatalog = computed(() => permissionSet.value.has('permiss
 const apps = ref<OAuthClientSummary[]>([])
 const grants = ref<OAuthGrant[]>([])
 const catalog = ref<PermissionDefinition[]>([])
-const loading = ref(false)
+const appRead = useReadState()
+const loading = appRead.loading
 const detailLoading = ref(false)
 const reviewingId = ref('')
-const grantsLoading = ref(false)
+const grantRead = useReadState()
+const grantsLoading = grantRead.loading
 const revokingGrantId = ref('')
 const selectedApp = ref<OAuthClient | null>(null)
 const statusOptions: Array<{
@@ -238,8 +260,6 @@ const grantTargetId = ref('')
 let detailPromptOwner: symbol | null = null
 let grantPromptOwner: symbol | null = null
 let disposed = false
-let appsRead = 0
-let grantsRead = 0
 let catalogRead = 0
 const detail = useDialogFlow({
   actorKey: computed(() => (actorKey.value ? `${actorKey.value}:${targetId.value}` : null)),
@@ -278,8 +298,8 @@ watch(
 watch(
   [actorKey, canReadApps, canReadGrants, canReadPermissionCatalog],
   () => {
-    appsRead++
-    grantsRead++
+    appRead.reset()
+    grantRead.reset()
     catalogRead++
     apps.value = []
     grants.value = []
@@ -288,7 +308,7 @@ watch(
     grantsLoading.value = false
     if (actorKey.value) void loadData()
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 onBeforeUnmount(() => {
   disposed = true
@@ -320,19 +340,20 @@ async function loadCatalog() {
 
 async function loadApps() {
   if (!canReadApps.value) return
-  const actor = actorKey.value
-  const request = ++appsRead
-  const current = () =>
-    !disposed && actor === actorKey.value && request === appsRead && canReadApps.value
-  loading.value = true
-  try {
-    const res = await listAdminOAuthApps(status.value)
-    if (current()) apps.value = res.data.items
-  } catch (error) {
-    if (current()) ElMessage.error(getErrorMessage(error, '加载第三方应用失败'))
-  } finally {
-    if (current()) loading.value = false
-  }
+  await appRead.load(
+    () => listAdminOAuthApps(status.value),
+    (res) => {
+      apps.value = res.data.items
+    },
+    (error) => ElMessage.error(getErrorMessage(error, '加载第三方应用失败')),
+    true,
+  )
+}
+
+function changeStatus() {
+  appRead.reset()
+  apps.value = []
+  void loadApps()
 }
 
 async function review(clientId: string, nextStatus: Exclude<OAuthClientStatus, 'pending'>) {
@@ -363,8 +384,7 @@ async function review(clientId: string, nextStatus: Exclude<OAuthClientStatus, '
       return
     const res = await reviewAdminOAuthApp(clientId, nextStatus, reason)
     if (!current()) return
-    appsRead++
-    loading.value = false
+    appRead.invalidate()
     apps.value = apps.value.map((item) =>
       item.client_id === clientId ? summaryFromClient(res.data) : item,
     )
@@ -384,19 +404,14 @@ async function review(clientId: string, nextStatus: Exclude<OAuthClientStatus, '
 
 async function loadGrants() {
   if (!canReadGrants.value) return
-  const actor = actorKey.value
-  const request = ++grantsRead
-  const current = () =>
-    !disposed && actor === actorKey.value && request === grantsRead && canReadGrants.value
-  grantsLoading.value = true
-  try {
-    const response = await listAdminOAuthGrants()
-    if (current()) grants.value = response.data.items
-  } catch (error) {
-    if (current()) ElMessage.error(getErrorMessage(error, '加载用户授权失败'))
-  } finally {
-    if (current()) grantsLoading.value = false
-  }
+  await grantRead.load(
+    listAdminOAuthGrants,
+    (res) => {
+      grants.value = res.data.items
+    },
+    (error) => ElMessage.error(getErrorMessage(error, '加载用户授权失败')),
+    true,
+  )
 }
 
 async function revokeGrant(grant: OAuthGrant) {
@@ -427,8 +442,7 @@ async function revokeGrant(grant: OAuthGrant) {
       return
     await revokeAdminOAuthGrant(id)
     if (!current()) return
-    grantsRead++
-    grantsLoading.value = false
+    grantRead.invalidate()
     grants.value = grants.value.map((item) =>
       item.id === id ? { ...item, status: 'revoked' as const, revoked_at: Date.now() } : item,
     )

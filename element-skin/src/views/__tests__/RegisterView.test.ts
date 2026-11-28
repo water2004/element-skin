@@ -1,6 +1,7 @@
 import { createApp, nextTick } from 'vue'
 import ElementPlus, { ElMessage } from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import RegisterView from '../RegisterView.vue'
@@ -97,6 +98,7 @@ async function mountRegisterView() {
   document.body.appendChild(host)
   const app = createApp(RegisterView)
   app.use(router)
+  app.use(createPinia())
   app.use(ElementPlus)
   app.mount(host)
   await flushUI()

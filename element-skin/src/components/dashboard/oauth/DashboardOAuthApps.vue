@@ -21,7 +21,7 @@
             :loading="loading"
             @click="loadApps"
           >
-            刷新
+            更新状态
           </UiButton>
           <UiButton
             hover-effect
@@ -41,8 +41,18 @@
         :closable="false"
         title="当前权限不能读取已申请应用"
       />
-      <el-empty v-else-if="!loading && apps.length === 0" description="还没有申请应用" />
-      <div v-else v-loading="loading" class="divide-y divide-[var(--color-border)]">
+      <p v-else-if="appRead.failed.value && !appRead.confirmed.value" role="alert">
+        读取失败，请重试。
+      </p>
+      <el-empty
+        v-else-if="appRead.confirmed.value && apps.length === 0"
+        description="还没有申请应用"
+      />
+      <div
+        v-else
+        v-loading="loading && !appRead.confirmed.value"
+        class="min-h-12 divide-y divide-[var(--color-border)]"
+      >
         <div
           v-for="app in apps"
           :key="app.client_id"
@@ -115,11 +125,11 @@
         <UiButton
           loading-mode="icon"
           :icon="Refresh"
-          v-if="canReadGrants"
+          v-if="canReadGrants && grantRead.failed.value"
           :loading="grantsLoading"
-          @click="loadGrants"
+          @click="loadGrants()"
         >
-          刷新
+          重试加载
         </UiButton>
       </div>
 
@@ -129,8 +139,18 @@
         :closable="false"
         title="当前权限不能读取已授权应用"
       />
-      <el-empty v-else-if="!grantsLoading && grants.length === 0" description="暂无已授权应用" />
-      <div v-else v-loading="grantsLoading" class="grid gap-3">
+      <p v-else-if="grantRead.failed.value && !grantRead.confirmed.value" role="alert">
+        读取失败，请重试。
+      </p>
+      <el-empty
+        v-else-if="grantRead.confirmed.value && grants.length === 0"
+        description="暂无已授权应用"
+      />
+      <div
+        v-else
+        v-loading="grantsLoading && !grantRead.confirmed.value"
+        class="min-h-12 grid gap-3"
+      >
         <div
           v-for="grant in grants"
           :key="grant.id"
@@ -170,6 +190,7 @@
               type="danger"
               link
               :loading="revokingGrantId === grant.id"
+              :disabled="!!revokingGrantId"
               @click="revokeGrant(grant.id)"
             >
               撤销授权
@@ -185,7 +206,7 @@
 import PageContainer from '@/components/common/PageContainer.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Edit, Plus, Refresh } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
@@ -206,14 +227,20 @@ import { useSessionStore } from '@/stores/session'
 import { storeToRefs } from 'pinia'
 import { getErrorMessage } from '@/utils/error'
 
+import { useActorScope } from '@/composables/useActorScope'
+import { useReadState } from '@/composables/useReadState'
+
 const router = useRouter()
 const { user } = storeToRefs(useSessionStore())
 
 const apps = ref<OAuthClient[]>([])
 const grants = ref<OAuthGrant[]>([])
 const catalog = ref<PermissionDefinition[]>([])
-const loading = ref(false)
-const grantsLoading = ref(false)
+const actor = useActorScope()
+const appRead = useReadState()
+const grantRead = useReadState()
+const loading = appRead.loading
+const grantsLoading = grantRead.loading
 const revokingGrantId = ref('')
 
 const revokedGrantRetentionMs = 30 * 24 * 60 * 60 * 1000
@@ -239,65 +266,92 @@ const permissionByCode = computed(() => {
 })
 
 watch(
-  () => user.value?.permissions,
-  (permissions, previousPermissions) => {
-    if (!permissions) return
-    const previous = new Set(previousPermissions ?? [])
-    const requests: Promise<void>[] = []
-    if (!previousPermissions) requests.push(loadCatalog())
-    if (canReadApps.value && !previous.has('oauth_app.read.owned')) requests.push(loadApps())
-    if (canReadGrants.value && !previous.has('oauth_grant.read.owned')) requests.push(loadGrants())
-    void Promise.all(requests)
+  actor.key,
+  () => {
+    appRead.reset()
+    grantRead.reset()
+    apps.value = []
+    grants.value = []
+    catalog.value = []
+    revokingGrantId.value = ''
+    if (user.value) void loadCatalog()
+    void loadApps()
+    void loadGrants()
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 
 async function loadCatalog() {
+  const current = actor.capture()
   try {
     const res = await getPermissionCatalog()
-    catalog.value = res.data.permissions
+    if (current()) catalog.value = res.data.permissions
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '加载权限目录失败'))
+    if (current()) ElMessage.error(getErrorMessage(error, '加载权限目录失败'))
   }
 }
 
-async function loadApps() {
+function loadApps() {
   if (!canReadApps.value) return
-  loading.value = true
-  try {
-    const res = await listOAuthApps()
-    apps.value = res.data.items
-  } catch (error) {
-    ElMessage.error(getErrorMessage(error, '加载应用失败'))
-  } finally {
-    loading.value = false
-  }
+  return appRead.load(
+    listOAuthApps,
+    (res) => {
+      apps.value = res.data.items
+    },
+    (error) => ElMessage.error(getErrorMessage(error, '加载应用失败')),
+  )
 }
 
-async function loadGrants() {
+function loadGrants(replace = false) {
   if (!canReadGrants.value) return
-  grantsLoading.value = true
-  try {
-    const res = await listOAuthGrants()
-    grants.value = res.data.items
-  } catch (error) {
-    ElMessage.error(getErrorMessage(error, '加载授权失败'))
-  } finally {
-    grantsLoading.value = false
-  }
+  return grantRead.load(
+    listOAuthGrants,
+    (res) => {
+      grants.value = res.data.items
+    },
+    (error) => ElMessage.error(getErrorMessage(error, '加载授权失败')),
+    replace,
+  )
 }
+
+function onReturn() {
+  if (!document.hidden && !revokingGrantId.value) void loadGrants()
+}
+
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) onReturn()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onReturn)
+  window.addEventListener('pageshow', onPageShow)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onReturn)
+  window.removeEventListener('pageshow', onPageShow)
+})
 
 async function revokeGrant(grantId: string) {
-  if (!canRevokeGrants.value) return
+  if (
+    !canRevokeGrants.value ||
+    revokingGrantId.value ||
+    !grants.value.some((grant) => grant.id === grantId && grant.status === 'active')
+  )
+    return
   revokingGrantId.value = grantId
+  const current = actor.capture()
   try {
     await revokeOAuthGrant(grantId)
-    await loadGrants()
+    if (!current()) return
+    grants.value = grants.value.map((grant) =>
+      grant.id === grantId ? { ...grant, status: 'revoked' } : grant,
+    )
     ElMessage.success('授权已撤销')
+    await loadGrants(true)
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '撤销授权失败'))
+    if (current()) ElMessage.error(getErrorMessage(error, '撤销授权失败'))
   } finally {
-    revokingGrantId.value = ''
+    if (current()) revokingGrantId.value = ''
   }
 }
 

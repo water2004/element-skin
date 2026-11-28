@@ -37,7 +37,7 @@
             :icon="Plus"
             v-if="canAdd && group.enabled && group.link_enabled"
             :loading="authorizingProviderId === group.id"
-            :disabled="!!authorizingProviderId || !!reconnectingIdentityId"
+            :disabled="busy"
             @click="$emit('add', group.id)"
           >
             添加另一个
@@ -128,7 +128,13 @@
                   </span>
                 </div>
                 <span v-else class="text-[var(--color-text-light)]">尚未绑定</span>
-                <el-button link type="primary" size="small" @click="$emit('manage-roles')">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :disabled="busy"
+                  @click="$emit('manage-roles')"
+                >
                   {{ bindingsFor(identity.id).length ? '管理角色' : '绑定角色' }}
                   <el-icon class="ml-1"><ArrowRight /></el-icon>
                 </el-button>
@@ -147,13 +153,21 @@
                 identity.authorization_status === 'reauthorization_required'
               "
               :loading="reconnectingIdentityId === identity.id"
-              :disabled="!!authorizingProviderId || !!reconnectingIdentityId"
+              :disabled="busy"
               @click="$emit('reconnect', identity)"
             >
               重新连接
             </UiButton>
-            <el-button v-if="canUpdate" @click="$emit('rename', identity)"> 修改标签 </el-button>
-            <el-button v-if="canDelete" type="danger" plain @click="$emit('remove', identity)">
+            <el-button v-if="canUpdate" :disabled="busy" @click="$emit('rename', identity)">
+              修改标签
+            </el-button>
+            <el-button
+              v-if="canDelete"
+              type="danger"
+              plain
+              :disabled="busy"
+              @click="$emit('remove', identity)"
+            >
               删除
             </el-button>
           </ActionBar>
@@ -180,6 +194,7 @@ const props = defineProps<{
   canDelete: boolean
   authorizingProviderId: string
   reconnectingIdentityId: string
+  busy: boolean
 }>()
 
 defineEmits<{

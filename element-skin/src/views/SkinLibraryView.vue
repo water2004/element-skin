@@ -36,7 +36,7 @@
 
       <div
         class="library-grid-container"
-        v-loading="loading || sessionPending"
+        v-loading="(loading && !listConfirmed) || sessionPending"
         element-loading-background="transparent"
       >
         <div
@@ -78,7 +78,7 @@
         </div>
 
         <el-empty
-          v-else-if="!loading && !sessionPending"
+          v-else-if="(listConfirmed || !loading) && !sessionPending"
           :description="listError || '库中暂无公开材质'"
         />
 
@@ -182,9 +182,10 @@ const canAddToWardrobe = computed(() =>
 )
 
 const items = ref<Texture[]>([])
-const pagination = useCursorPagination<Texture>(20)
+const pagination = useCursorPagination<Texture>()
 const limit = pagination.limit
 const loading = ref(false)
+const listConfirmed = ref(false)
 const listError = ref('')
 let listRequest = 0
 const isDisabled = ref(false)
@@ -231,65 +232,83 @@ async function fetchLibrary() {
     const res = await getPublicSkinLibrary(params)
     if (!current()) return
     items.value = res.data.items
+    listConfirmed.value = true
     pagination.setPageData(res.data)
   } catch (e: unknown) {
     if (!current()) return
-    console.error('Fetch library error:', e)
-    const descriptor = getApiError(e)
-    if (descriptor?.object === 'texture_library' && descriptor.reason === 'disabled') {
-      isDisabled.value = true
-    } else {
-      listError.value = getErrorMessage(e, '加载皮肤库失败')
-      ElMessage.error(listError.value)
-    }
+    reportLibraryFailure(e)
   } finally {
     if (request === listRequest) loading.value = false
     if (request === listRequest) pagination.isLoading.value = false
   }
 }
 
-async function handleNextPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToNextPage(async (cursor, pageLimit) => {
-    const params = {
-      cursor,
-      limit: pageLimit,
-      texture_type: filterType.value || undefined,
-      q: activeSearchQuery.value || undefined,
-      sort: sortBy.value,
-    }
-    const res = await getPublicSkinLibrary(params)
-    items.value = res.data.items
-    return res.data
-  })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+function reportLibraryFailure(error: unknown) {
+  const descriptor = getApiError(error)
+  if (descriptor?.object === 'texture_library' && descriptor.reason === 'disabled') {
+    isDisabled.value = true
+  } else {
+    listError.value = getErrorMessage(error, '加载皮肤库失败')
+    ElMessage.error(listError.value)
+  }
 }
 
-async function handlePrevPage() {
-  if (!(await viewer.allowChange())) return
-  await pagination.goToPrevPage(async (cursor, pageLimit) => {
-    const params = {
-      cursor,
-      limit: pageLimit,
-      texture_type: filterType.value || undefined,
-      q: activeSearchQuery.value || undefined,
-      sort: sortBy.value,
-    }
-    const res = await getPublicSkinLibrary(params)
-    items.value = res.data.items
-    return res.data
-  })
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+async function changePage(direction: 'next' | 'prev') {
+  if (!(!sessionPending.value && !isDisabled.value)) return
+  const actor = `${session.generation}:${session.user?.id ?? ''}`
+  const request = listRequest
+  if (
+    !(await viewer.allowChange()) ||
+    viewer.busy.value ||
+    request !== listRequest ||
+    actor !== `${session.generation}:${session.user?.id ?? ''}` ||
+    !(!sessionPending.value && !isDisabled.value)
+  )
+    return
+  const active = viewer.snapshot()
+  const current = () =>
+    active() && request === listRequest && !sessionPending.value && !isDisabled.value
+  const fetchPage = direction === 'next' ? pagination.goToNextPage : pagination.goToPrevPage
+  try {
+    const response = await fetchPage(async (cursor, pageLimit) => {
+      const res = await getPublicSkinLibrary({
+        cursor,
+        limit: pageLimit,
+        texture_type: filterType.value || undefined,
+        q: activeSearchQuery.value || undefined,
+        sort: sortBy.value,
+      })
+      return res.data
+    }, current)
+    if (!response || !current()) return
+    items.value = response.items
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (error) {
+    if (!current()) return
+    reportLibraryFailure(error)
+  }
+}
+
+function handleNextPage() {
+  return changePage('next')
+}
+
+function handlePrevPage() {
+  return changePage('prev')
 }
 
 async function handleFilterChange() {
   if (!(await viewer.allowChange())) return
+  listConfirmed.value = false
+  items.value = []
   pagination.reset()
   await fetchLibrary()
 }
 
 async function handleSortChange() {
   if (!(await viewer.allowChange())) return
+  listConfirmed.value = false
+  items.value = []
   pagination.reset()
   await fetchLibrary()
 }
@@ -297,6 +316,8 @@ async function handleSortChange() {
 async function handleSearch() {
   if (!(await viewer.allowChange())) return
   activeSearchQuery.value = searchQuery.value.trim()
+  listConfirmed.value = false
+  items.value = []
   pagination.reset()
   fetchLibrary()
 }
@@ -305,6 +326,8 @@ async function handleClearSearch() {
   if (!(await viewer.allowChange())) return
   searchQuery.value = ''
   activeSearchQuery.value = ''
+  listConfirmed.value = false
+  items.value = []
   pagination.reset()
   fetchLibrary()
 }
@@ -324,8 +347,14 @@ async function addToWardrobe(item: Texture) {
 }
 
 watch(
-  [() => user.value?.id, () => session.authReady],
-  () => {
+  [() => `${session.generation}:${user.value?.id ?? ''}`, () => session.authReady],
+  ([actor], previous) => {
+    if (previous && actor !== previous[0]) {
+      selectedItem.value = null
+      listConfirmed.value = false
+      items.value = []
+      pagination.reset()
+    }
     if (!sessionPending.value) void fetchLibrary()
   },
   { immediate: true },

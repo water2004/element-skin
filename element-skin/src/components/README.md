@@ -33,8 +33,10 @@ secondary colored actions are outlined; tertiary actions use text styling.
 
 `size`, `icon`, `iconOnly`, `loading`, and `disabled` are independent props. Icon-only
 buttons require an accessible name such as `aria-label` and do not render a label
-wrapper. Loading keeps the normal content in the layout and overlays a spinner;
-loading and disabled buttons do not emit clicks. Native attributes, including
+wrapper. The default loading overlay preserves button width. Use `loadingMode="icon"`
+for an update action whose label stays visible. `swapIcon` retains the accessible action
+name during an approved hover or focus transition. `hoverEffect` opts a button into the
+shared highlight. Loading and disabled buttons suppress activation. Native attributes, including
 `native-type`, `tag="a"`, `href`, and event modifiers, are forwarded. Disabled or
 loading links have no active `href`.
 
@@ -57,7 +59,7 @@ Cancel and the close icon explicitly discard without another confirmation. The p
 baseline and actual reset; the dialog does not write data or store drafts.
 
 ```vue
-<UiDialog v-model="visible" :busy="saving" :dirty="hasChanges" @closed="resetForm">
+<UiDialog v-model="visible" :busy="saving" :dirty="hasChanges">
   <!-- form -->
   <template #footer="{ requestClose }">
     <UiButton :disabled="saving" @click="requestClose">取消</UiButton>
@@ -79,7 +81,7 @@ Parent `visible = false` means an authorized programmatic transition (save
 success or next/back), so it intentionally bypasses discard checks. User cancel
 buttons must call `requestClose`. `closed` is emitted after leave only if the
 dialog is still closed, preventing old transitions from clearing new input.
-Sensitive forms also clear credentials on unmount. Parent-page drafts, such as
+Sensitive forms clear credentials as soon as visibility or actor changes and on unmount. Parent-page drafts, such as
 homepage media, remain in their owner when the local editor closes; clearly
 label the parent save step instead of applying independent-form discard rules.
 
