@@ -13,6 +13,7 @@ import AdminHomepageMedia from '@/components/admin/homepage/AdminHomepageMedia.v
 import AdminNotices from '@/components/admin/notices/AdminNotices.vue'
 import AdminRolesList from '@/components/admin/roles/AdminRolesList.vue'
 import DashboardWardrobe from '@/components/dashboard/wardrobe/DashboardWardrobe.vue'
+import AdminMojang from '@/components/admin/mojang/AdminMojang.vue'
 import AdminSettings from '@/components/admin/settings/AdminSettings.vue'
 import AdminEmail from '@/components/admin/settings/AdminEmail.vue'
 import {
@@ -283,6 +284,43 @@ function dirtyEmailLabels(root: ParentNode) {
       ?.textContent?.trim(),
   )
 }
+
+it('keeps endpoint drafts and expansion attached to the endpoint when moving or removing it', async () => {
+  api.getAdminSettingsGroup.mockResolvedValueOnce({ data: { fallbacks: [] } })
+  const { host } = await mount(() => h(AdminMojang))
+  const items = () => Array.from(host.querySelectorAll<HTMLElement>('.el-collapse > div'))
+  const header = (row: HTMLElement) => row.querySelector<HTMLElement>('.el-collapse-item__header')!
+  button(host, '添加端点').click()
+  await settle()
+  const first = items()[0]!
+  header(first).click()
+  await settle()
+  button(first, '未命名端点').click()
+  await settle()
+  const note = first.querySelector<HTMLInputElement>('input[aria-label="服务备注"]')!
+  expect(document.activeElement).toBe(note)
+  await input(note, 'EDTP')
+  note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await settle()
+  expect(first.querySelector('input[aria-label="服务备注"]')).toBeNull()
+  expect(header(first).getAttribute('aria-expanded')).toBe('false')
+  button(host, '添加端点').click()
+  await settle()
+  const second = items()[1]!
+  first.querySelector<HTMLButtonElement>('button[aria-label="下移"]')!.click()
+  await settle()
+  expect(items()[0]).toBe(second)
+  expect(button(first, 'EDTP')).toBeDefined()
+  expect(header(first).textContent).toContain('端点 2')
+  expect(header(first).getAttribute('aria-expanded')).toBe('false')
+  expect(header(second).getAttribute('aria-expanded')).toBe('true')
+  button(second, '删除').click()
+  await settle()
+  expect(items()).toEqual([first])
+  expect(header(first).textContent).toContain('端点 1')
+  expect(first.querySelector<HTMLButtonElement>('button[aria-label="上移"]')!.disabled).toBe(true)
+  expect(api.saveAdminSettingsGroup).not.toHaveBeenCalled()
+})
 
 describe('email settings field hints and grouped save baselines', () => {
   it.each(emailFieldChanges)('marks only $label and clears it when restored', async (change) => {

@@ -34,51 +34,37 @@
           </div>
         </div>
       </template>
-      <div class="flex flex-col gap-4 py-2">
-        <UiSegmented :disabled="!canEdit" v-model="settings.fallback_strategy" variant="modern">
-          <el-radio-button value="serial">
-            <div class="flex items-center gap-2 font-medium">
-              <el-icon><Sort /></el-icon>
-              <span>顺序重试</span>
-            </div>
-          </el-radio-button>
-          <el-radio-button value="parallel">
-            <div class="flex items-center gap-2 font-medium">
-              <el-icon><Operation /></el-icon>
-              <span>并发请求</span>
-            </div>
-          </el-radio-button>
-        </UiSegmented>
-        <div
-          class="text-[13px] text-[var(--color-text-light)] bg-[var(--color-background-soft)] py-3 px-4 rounded-lg border-l-4 border-l-[var(--el-color-primary)]"
-        >
-          <p v-if="settings.fallback_strategy === 'serial'">
-            系统将按照列表优先级顺序逐个尝试 Fallback 端点，直到获得成功响应或遍历完所有服务。
-          </p>
-          <p v-else>
-            系统将同时向所有启用的端点发起并发请求，并采用最快返回的有效响应，适用于追求高性能的场景。
-          </p>
-        </div>
-        <div
-          class="flex flex-wrap items-center justify-between gap-4 py-3 px-4 bg-[var(--color-background-soft)] rounded-lg"
-        >
-          <div class="flex flex-col gap-1">
-            <span class="font-semibold text-[var(--color-heading)] text-sm">健康探测周期</span>
-            <span class="text-xs text-[var(--color-text-light)]"
-              >后台每隔此秒数对所有端点发起一次探测，结果保留 24 小时</span
-            >
+      <el-form label-position="top" :disabled="!canEdit" @submit.prevent>
+        <el-form-item label="调度方式">
+          <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            <el-radio-group v-model="settings.fallback_strategy">
+              <el-radio-button value="serial">顺序重试</el-radio-button>
+              <el-radio-button value="parallel">并发请求</el-radio-button>
+            </el-radio-group>
+            <span class="text-xs leading-normal text-[var(--color-text-light)]">
+              {{
+                settings.fallback_strategy === 'serial'
+                  ? '按列表顺序逐个尝试端点，直到获得有效响应或所有端点均已尝试。'
+                  : '同时请求所有启用的端点，采用最先返回的有效响应。'
+              }}
+            </span>
           </div>
-          <el-input-number
-            :disabled="!canEdit"
-            v-model="settings.fallback_probe_interval"
-            :min="60"
-            :max="86400"
-            :step="60"
-            controls-position="right"
-            class="probe-interval-input"
-          />
-        </div>
-      </div>
+        </el-form-item>
+        <el-form-item label="健康探测周期（秒）" class="mb-0">
+          <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            <el-input-number
+              v-model="settings.fallback_probe_interval"
+              :min="60"
+              :max="86400"
+              :step="60"
+              controls-position="right"
+            />
+            <span class="text-xs leading-normal text-[var(--color-text-light)]">
+              按此周期探测所有端点，结果保留 24 小时。
+            </span>
+          </div>
+        </el-form-item>
+      </el-form>
     </UiCard>
 
     <!-- Endpoints List -->
@@ -97,16 +83,35 @@
         </div>
       </template>
 
-      <el-table
-        :data="fallbacks"
-        row-key="rowKey"
-        class="modern-table"
-        @expand-change="handleExpandChange"
-      >
-        <el-table-column type="expand">
-          <template #default="{ $index }">
+      <el-collapse v-if="fallbacks.length" v-model="expandedRows">
+        <div v-for="(row, index) in fallbacks" :key="row.rowKey" class="relative">
+          <FallbackEndpointHeader
+            v-model:note="row.note"
+            :index="index"
+            :count="fallbacks.length"
+            :can-edit="canEdit"
+            @move-up="moveUp(index)"
+            @move-down="moveDown(index)"
+          >
+            <el-tooltip v-if="row.enable_profile" content="Profile 转发"
+              ><el-icon aria-label="Profile 转发" color="var(--el-color-success)"><User /></el-icon
+            ></el-tooltip>
+            <el-tooltip v-if="row.enable_hasjoined" content="Auth 认证"
+              ><el-icon aria-label="Auth 认证" color="var(--el-color-primary)"><Lock /></el-icon
+            ></el-tooltip>
+            <el-tooltip v-if="row.enable_whitelist" content="白名单保护"
+              ><el-icon aria-label="白名单保护" color="var(--el-color-warning)"
+                ><ShieldCheck /></el-icon
+            ></el-tooltip>
+          </FallbackEndpointHeader>
+          <el-collapse-item :name="row.rowKey">
+            <template #title
+              ><span class="sr-only"
+                >端点 {{ index + 1 }}：{{ row.note || '未命名端点' }}</span
+              ></template
+            >
             <FallbackEndpointEditor
-              v-model:row="fallbacks[$index]!"
+              :row="row"
               :can-edit="canEdit"
               :can-read="actor.can('official_whitelist.read.any')"
               :can-add="!saving && actor.can('official_whitelist.add.any')"
@@ -115,68 +120,20 @@
               @add-user="addUser"
               @remove-user="removeUser"
             />
-          </template>
-        </el-table-column>
-
-        <el-table-column label="服务备注" min-width="240">
-          <template #default="scope">
-            <div class="flex items-center gap-3">
-              <div class="priority-pill-box">{{ scope.$index + 1 }}</div>
-              <el-input
-                :disabled="!canEdit"
-                v-model="scope.row.note"
-                placeholder="设置端点备注 (如: Mojang 官方)"
-                class="flat-input-box"
-              />
-              <div class="flex gap-2 ml-auto row-indicators-box">
-                <el-tooltip content="Profile 转发" v-if="scope.row.enable_profile">
-                  <el-icon class="i-profile"><User /></el-icon>
-                </el-tooltip>
-                <el-tooltip content="Auth 认证" v-if="scope.row.enable_hasjoined">
-                  <el-icon class="i-auth"><Lock /></el-icon>
-                </el-tooltip>
-                <el-tooltip content="白名单保护" v-if="scope.row.enable_whitelist">
-                  <el-icon class="i-whitelist"><ShieldCheck /></el-icon>
-                </el-tooltip>
-              </div>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="调度控制" width="160" align="right">
-          <template #default="scope">
-            <div class="flex gap-2 justify-end">
-              <el-tooltip content="上移">
-                <el-button
-                  :icon="ArrowUp"
-                  size="small"
-                  circle
-                  @click="moveUp(scope.$index)"
-                  :disabled="!canEdit || scope.$index === 0"
-                />
-              </el-tooltip>
-              <el-tooltip content="下移">
-                <el-button
-                  :icon="ArrowDown"
-                  size="small"
-                  circle
-                  @click="moveDown(scope.$index)"
-                  :disabled="!canEdit || scope.$index === fallbacks.length - 1"
-                />
-              </el-tooltip>
-              <el-button
-                :icon="Delete"
-                size="small"
-                type="danger"
-                circle
-                plain
-                :disabled="!canEdit"
-                @click="removeFallback(scope.$index)"
-              />
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+            <el-button
+              class="mt-4"
+              :icon="Delete"
+              size="small"
+              type="danger"
+              plain
+              :disabled="!canEdit"
+              @click="removeFallback(index)"
+              >删除</el-button
+            >
+          </el-collapse-item>
+        </div>
+      </el-collapse>
+      <el-empty v-else-if="ready" description="暂无端点" />
     </UiCard>
   </PageContainer>
 </template>
@@ -188,13 +145,9 @@ import { ElMessage, ElLoading } from 'element-plus'
 import {
   Plus,
   Delete,
-  ArrowUp,
-  ArrowDown,
   Connection,
   Check,
   Setting,
-  Sort,
-  Operation,
   List,
   User,
   Lock,
@@ -203,6 +156,7 @@ import {
 import { getAdminSettingsGroup } from '@/api/admin/settings'
 import { getWhitelist } from '@/api/admin/whitelist'
 import PageHeader from '@/components/common/PageHeader.vue'
+import FallbackEndpointHeader from './FallbackEndpointHeader.vue'
 import FallbackEndpointEditor from '@/components/admin/mojang/FallbackEndpointEditor.vue'
 import type { FallbackRow } from '@/components/admin/mojang/types'
 import {
@@ -222,7 +176,6 @@ import {
 } from '@/components/admin/mojang/whitelist'
 import { saveFallbackConfiguration } from '@/components/admin/mojang/fallbackSave'
 import UiCard from '@/components/ui/UiCard.vue'
-import UiSegmented from '@/components/ui/UiSegmented.vue'
 import DirtyTag from '@/components/common/DirtyTag.vue'
 import { getErrorMessage } from '@/utils/error'
 import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
@@ -240,6 +193,7 @@ const settings = ref<FallbackSettingsForm>({ ...defaultFallbackSettings })
 let acknowledgedPayload = ''
 let closeLoading: (() => void) | undefined
 const fallbacks = ref<FallbackRow[]>([])
+const expandedRows = ref<FallbackRow['rowKey'][]>([])
 const saving = ref(false)
 const { hasChanges, capture } = useDirtySnapshot(
   computed(() => toFallbackSettingsPayload(settings.value, fallbacks.value)),
@@ -298,6 +252,9 @@ async function saveSettings() {
     )
     if (!current()) return
     acknowledgedPayload = ''
+    expandedRows.value = fallbacks.value
+      .filter((row) => expandedRows.value.includes(row.rowKey))
+      .map((row) => row.id ?? row.rowKey)
     const normalized = normalizeFallbackSettings(savedSettings, fallbacks.value)
     settings.value = normalized.settings
     fallbacks.value = normalized.rows.map((row) => reactive(row))
@@ -324,10 +281,13 @@ async function saveSettings() {
 }
 
 function addFallback() {
-  fallbacks.value.push(reactive(createEmptyFallbackRow(fallbacks.value.length)))
+  const row = createEmptyFallbackRow(fallbacks.value.length)
+  fallbacks.value.push(row)
+  expandedRows.value = [...expandedRows.value, row.rowKey]
 }
 
 function removeFallback(index: number) {
+  expandedRows.value = expandedRows.value.filter((key) => key !== fallbacks.value[index]?.rowKey)
   fallbacks.value = removeFallbackAt(fallbacks.value, index)
 }
 
@@ -339,12 +299,13 @@ function moveDown(index: number) {
   fallbacks.value = moveFallback(fallbacks.value, index, 1)
 }
 
-function handleExpandChange(row: FallbackRow, expandedRows: FallbackRow[]) {
-  const isExpanded = expandedRows.find((r) => r.rowKey === row.rowKey)
-  if (isExpanded && row.enable_whitelist && row.id && !row._loaded) {
-    fetchWhitelist(row)
+watch(expandedRows, (keys, previous) => {
+  for (const key of keys) {
+    if (previous.includes(key)) continue
+    const row = fallbacks.value.find((item) => item.rowKey === key)
+    if (row?.enable_whitelist) void fetchWhitelist(row)
   }
-}
+})
 
 async function fetchWhitelist(row: FallbackRow) {
   if (
@@ -394,6 +355,7 @@ watch(
     ready.value = readFailed.value = saving.value = false
     readingRows.clear()
     settings.value = { ...defaultFallbackSettings }
+    expandedRows.value = []
     fallbacks.value = []
     capture()
     void fetchSettings()
@@ -403,46 +365,3 @@ watch(
 onBeforeUnmount(() => closeLoading?.())
 onMounted(fetchSettings)
 </script>
-
-<style scoped>
-.probe-interval-input {
-  width: 200px;
-  flex-shrink: 0;
-}
-
-/* Note Column */
-.priority-pill-box {
-  background: var(--el-color-primary);
-  color: #fff;
-  font-size: 11px;
-  font-weight: bold;
-  width: 20px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  flex-shrink: 0;
-}
-.flat-input-box :deep(.el-input__wrapper) {
-  box-shadow: none !important;
-  padding: 0;
-  background: transparent;
-}
-.flat-input-box :deep(.el-input__inner) {
-  font-weight: 500;
-  color: var(--color-heading);
-}
-.row-indicators-box .el-icon {
-  font-size: 14px;
-}
-.i-profile {
-  color: var(--el-color-success);
-}
-.i-auth {
-  color: var(--el-color-primary);
-}
-.i-whitelist {
-  color: var(--el-color-warning);
-}
-</style>
