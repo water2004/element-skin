@@ -83,6 +83,44 @@ describe('OIDC identity provider pages', () => {
     mounted.unmount()
   })
 
+  it('copies every displayed site endpoint and the callback in the form information alert', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    cleanup.push(() => {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    })
+    const list = await mountPage('/admin/identity-providers', providerRoutes(), [
+      'identity_provider.read.any',
+    ])
+    await flushUI()
+    const links = [
+      ...list.root.querySelectorAll<HTMLButtonElement>('button[aria-label^="复制完整"]'),
+    ]
+    expect(links).toHaveLength(6)
+    for (const link of links) link.click()
+    expect(writeText.mock.calls.flat()).toEqual([
+      'https://skin.example/api/.well-known/openid-configuration',
+      'https://skin.example/api',
+      'https://skin.example/oauth/authorize',
+      'https://skin.example/api/oauth/token',
+      'https://skin.example/api/oauth/userinfo',
+      'https://skin.example/api/oauth/jwks',
+    ])
+    list.unmount()
+    const form = await mountPage('/admin/identity-providers/new', providerRoutes(), [
+      'identity_provider.create.any',
+    ])
+    await flushUI()
+    const alert = form.root.querySelector<HTMLElement>('.el-alert--info')!
+    expect(alert.querySelector('.el-alert__icon')).not.toBeNull()
+    alert.querySelector<HTMLButtonElement>('button[aria-label="复制完整Redirect URI"]')!.click()
+    await flushUI()
+    expect(writeText).toHaveBeenNthCalledWith(7, redirectUri)
+    expect(ElMessage.success).toHaveBeenLastCalledWith('已复制')
+  })
+
   it('navigates from the provider list to standalone create and edit routes', async () => {
     const createPage = await mountPage('/admin/identity-providers', providerRoutes(), [
       'identity_provider.read.any',

@@ -32,9 +32,7 @@
             <div class="text-xs text-[var(--color-text-light)]">
               {{ endpoint.label }}
             </div>
-            <el-text copyable class="mt-1 block break-all font-mono text-xs">
-              {{ endpoint.value }}
-            </el-text>
+            <CopyValue class="mt-1" size="small" :label="endpoint.label" :value="endpoint.value" />
           </div>
         </div>
 
@@ -139,6 +137,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Plus, Promotion } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import ActionBar from '@/components/common/ActionBar.vue'
+import CopyValue from '@/components/common/CopyValue.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import { deleteIdentityProvider, getAdminIdentityProviders } from '@/api/admin/identity-providers'
