@@ -95,7 +95,7 @@ export const adminEmailSettings = {
 }
 
 export const adminEmailPolicy = {
-  mode: 'disabled',
+  mode: 'allowlist',
   allowlist: ['@base.example.test'],
   denylist: [],
 }

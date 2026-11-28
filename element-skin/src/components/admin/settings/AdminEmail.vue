@@ -41,11 +41,7 @@
         :disabled="loading || saving || !smtpReady || !canEdit"
       >
         <div class="py-2">
-          <div
-            class="text-sm font-semibold text-[var(--color-text-light)] mb-5 pl-3 border-l-4 border-l-[var(--el-color-primary)]"
-          >
-            验证功能
-          </div>
+          <SettingsSectionTitle>验证功能</SettingsSectionTitle>
           <el-row :gutter="40">
             <el-col :xs="24" :sm="12">
               <DirtyFormItem
@@ -54,7 +50,7 @@
               >
                 <el-switch v-model="emailSettings.email_verify_enabled" />
                 <p class="text-xs text-[var(--color-text-light)] leading-normal mt-1">
-                  开启后，用户注册和重置密码时必须通过邮件验证码确认身份。
+                  开启后，注册需验证邮箱，并可发送换绑邮箱和找回密码的验证码。关闭后，注册仍须填写邮箱。
                 </p>
               </DirtyFormItem>
             </el-col>
@@ -69,14 +65,10 @@
           </el-row>
         </div>
 
-        <el-divider />
+        <el-divider v-if="emailSettings.email_verify_enabled" />
 
-        <div class="py-2">
-          <div
-            class="text-sm font-semibold text-[var(--color-text-light)] mb-5 pl-3 border-l-4 border-l-[var(--el-color-primary)]"
-          >
-            SMTP 服务器
-          </div>
+        <div v-show="emailSettings.email_verify_enabled" class="py-2">
+          <SettingsSectionTitle>SMTP 服务器</SettingsSectionTitle>
           <el-row :gutter="20">
             <el-col :xs="24" :sm="18">
               <DirtyFormItem label="服务器地址" :dirty="settingsDirty.hasFieldChanges('smtp_host')">
@@ -172,13 +164,16 @@
             <el-radio-button value="denylist">拒绝黑名单</el-radio-button>
           </el-radio-group>
           <p class="text-xs text-[var(--color-text-light)] leading-normal mt-2">
-            仅影响新用户注册和修改账户邮箱；找回已有账户密码不受名单限制。
+            名单独立于邮件验证，用于检查注册和换绑时填写的新邮箱。找回密码不受名单限制。
           </p>
         </el-form-item>
 
-        <el-divider />
+        <el-divider v-if="emailSuffixPolicy.mode !== 'disabled'" />
 
-        <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <div
+          v-if="emailSuffixPolicy.mode !== 'disabled'"
+          class="grid grid-cols-1 gap-6 md:grid-cols-2"
+        >
           <div>
             <div class="mb-3 font-medium text-[var(--color-heading)]">白名单后缀</div>
             <div class="flex gap-2 mb-3">
@@ -255,6 +250,7 @@ import {
 } from '@/api/admin/settings'
 import type { EmailSuffixPolicy } from '@/api/types'
 import PageHeader from '@/components/common/PageHeader.vue'
+import SettingsSectionTitle from './SettingsSectionTitle.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import DirtyTag from '@/components/common/DirtyTag.vue'
 import DirtyFormItem from '@/components/common/DirtyFormItem.vue'

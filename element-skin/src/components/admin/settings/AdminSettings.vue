@@ -1,6 +1,6 @@
 <template>
   <PageContainer variant="form" class="animate-fade-in">
-    <PageHeader title="站点设置" subtitle="管理站点基础配置、安全策略及第三方集成">
+    <PageHeader title="站点设置" subtitle="管理站点基础配置、登录安全与会话有效期">
       <template #icon><Setting /></template>
       <template #actions>
         <UiButton
@@ -28,7 +28,7 @@
           <el-button
             type="primary"
             size="small"
-            @click="saveGroup('site')"
+            @click="saveCard('site')"
             :loading="saving.site"
             :disabled="loading || !ready.site || !canEdit"
             >保存</el-button
@@ -41,7 +41,7 @@
         :disabled="loading || saving.site || !ready.site || !canEdit"
       >
         <el-row :gutter="20">
-          <el-col :xs="24" :sm="8">
+          <el-col :xs="24" :sm="12">
             <DirtyFormItem
               :dirty="siteDirty.hasFieldChanges('allow_register')"
               label="允许新用户注册"
@@ -49,20 +49,19 @@
               <el-switch v-model="settings.site.allow_register" />
             </DirtyFormItem>
           </el-col>
-          <el-col :xs="24" :sm="8">
+          <el-col :xs="24" :sm="12">
             <DirtyFormItem :dirty="siteDirty.hasFieldChanges('require_invite')" label="强制邀请码">
               <el-switch v-model="settings.site.require_invite" />
             </DirtyFormItem>
           </el-col>
-          <el-col :xs="24" :sm="8">
-            <DirtyFormItem
-              :dirty="siteDirty.hasFieldChanges('enable_skin_library')"
-              label="启用公共皮肤库"
-            >
-              <el-switch v-model="settings.site.enable_skin_library" />
-            </DirtyFormItem>
-          </el-col>
         </el-row>
+        <el-divider />
+        <DirtyFormItem
+          :dirty="siteDirty.hasFieldChanges('enable_skin_library')"
+          label="启用公共皮肤库"
+        >
+          <el-switch v-model="settings.site.enable_skin_library" />
+        </DirtyFormItem>
         <DirtyFormItem
           :dirty="siteDirty.hasFieldChanges('profile_uuid_mode')"
           label="新建角色 UUID 生成方式"
@@ -85,102 +84,77 @@
           <el-input-number v-model="settings.site.max_texture_size" :min="64" :step="128" />
         </DirtyFormItem>
         <el-divider />
-        <el-row :gutter="20">
-          <el-col :span="24">
-            <DirtyFormItem :dirty="siteDirty.hasFieldChanges('site_name')" label="站点名称">
-              <el-input v-model="settings.site.site_name" placeholder="皮肤站" />
-            </DirtyFormItem>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :span="24">
-            <DirtyFormItem :dirty="siteDirty.hasFieldChanges('site_subtitle')" label="站点副标题">
-              <el-input
-                v-model="settings.site.site_subtitle"
-                placeholder="简洁、高效、现代的 Minecraft 皮肤管理站"
-              />
-            </DirtyFormItem>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :span="24">
-            <DirtyFormItem :dirty="siteDirty.hasFieldChanges('footer_text')" label="页脚附加信息">
-              <el-input
-                v-model="settings.site.footer_text"
-                placeholder="Copyright © 2026 Element Skin"
-              />
-            </DirtyFormItem>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :span="24">
-            <el-collapse class="regulatory-section" v-model="regulatoryCollapse">
-              <el-collapse-item title="监管信息" name="regulatory-info">
-                <el-row :gutter="20">
-                  <el-col :xs="24" :sm="12">
-                    <DirtyFormItem
-                      :dirty="siteDirty.hasFieldChanges('filing_icp')"
-                      label="ICP 备案信息"
-                    >
-                      <el-input v-model="settings.site.filing_icp" placeholder="留空则不展示" />
-                    </DirtyFormItem>
-                  </el-col>
-                  <el-col :xs="24" :sm="12">
-                    <DirtyFormItem
-                      :dirty="siteDirty.hasFieldChanges('filing_icp_link')"
-                      label="ICP 备案链接"
-                    >
-                      <el-input
-                        v-model="settings.site.filing_icp_link"
-                        placeholder="留空则不展示"
-                      />
-                    </DirtyFormItem>
-                  </el-col>
-                </el-row>
-                <el-row :gutter="20">
-                  <el-col :xs="24" :sm="12">
-                    <DirtyFormItem
-                      :dirty="siteDirty.hasFieldChanges('filing_mps')"
-                      label="公安备案信息"
-                    >
-                      <el-input v-model="settings.site.filing_mps" placeholder="留空则不展示" />
-                    </DirtyFormItem>
-                  </el-col>
-                  <el-col :xs="24" :sm="12">
-                    <DirtyFormItem
-                      :dirty="siteDirty.hasFieldChanges('filing_mps_link')"
-                      label="公安备案链接"
-                    >
-                      <el-input
-                        v-model="settings.site.filing_mps_link"
-                        placeholder="留空则不展示"
-                      />
-                    </DirtyFormItem>
-                  </el-col>
-                </el-row>
-              </el-collapse-item>
-            </el-collapse>
-          </el-col>
-        </el-row>
+        <DirtyFormItem :dirty="siteDirty.hasFieldChanges('site_name')" label="站点名称">
+          <el-input v-model="settings.site.site_name" placeholder="皮肤站" />
+        </DirtyFormItem>
+        <DirtyFormItem :dirty="siteDirty.hasFieldChanges('site_subtitle')" label="站点副标题">
+          <el-input
+            v-model="settings.site.site_subtitle"
+            placeholder="简洁、高效、现代的 Minecraft 皮肤管理站"
+          />
+        </DirtyFormItem>
+        <DirtyFormItem :dirty="siteDirty.hasFieldChanges('footer_text')" label="页脚附加信息">
+          <el-input
+            v-model="settings.site.footer_text"
+            placeholder="Copyright © 2026 Element Skin"
+          />
+        </DirtyFormItem>
+        <el-collapse class="regulatory-section" v-model="regulatoryCollapse">
+          <el-collapse-item title="监管信息" name="regulatory-info">
+            <el-row :gutter="20">
+              <el-col :xs="24" :sm="12">
+                <DirtyFormItem
+                  :dirty="siteDirty.hasFieldChanges('filing_icp')"
+                  label="ICP 备案信息"
+                >
+                  <el-input v-model="settings.site.filing_icp" placeholder="留空则不展示" />
+                </DirtyFormItem>
+              </el-col>
+              <el-col :xs="24" :sm="12">
+                <DirtyFormItem
+                  :dirty="siteDirty.hasFieldChanges('filing_icp_link')"
+                  label="ICP 备案链接"
+                >
+                  <el-input v-model="settings.site.filing_icp_link" placeholder="留空则不展示" />
+                </DirtyFormItem>
+              </el-col>
+            </el-row>
+            <el-row :gutter="20">
+              <el-col :xs="24" :sm="12">
+                <DirtyFormItem
+                  :dirty="siteDirty.hasFieldChanges('filing_mps')"
+                  label="公安备案信息"
+                >
+                  <el-input v-model="settings.site.filing_mps" placeholder="留空则不展示" />
+                </DirtyFormItem>
+              </el-col>
+              <el-col :xs="24" :sm="12">
+                <DirtyFormItem
+                  :dirty="siteDirty.hasFieldChanges('filing_mps_link')"
+                  label="公安备案链接"
+                >
+                  <el-input v-model="settings.site.filing_mps_link" placeholder="留空则不展示" />
+                </DirtyFormItem>
+              </el-col>
+            </el-row>
+          </el-collapse-item>
+        </el-collapse>
       </el-form>
     </UiCard>
 
-    <!-- Security Config -->
-    <UiCard class="mb-6" shadow="never">
+    <UiCard shadow="never">
       <template #header>
-        <div class="flex flex-wrap justify-between items-center gap-3">
-          <div
-            class="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-[var(--color-heading)]"
-          >
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 font-semibold text-[var(--color-heading)]">
             <el-icon><Lock /></el-icon>
-            <span>安全与速率限制</span>
+            <span>登录安全与会话</span>
           </div>
           <el-button
             type="primary"
             size="small"
-            @click="saveGroup('security')"
-            :loading="saving.security"
-            :disabled="loading || !ready.security || !canEdit"
+            :loading="saving.login"
+            :disabled="loading || !loginChanges.length || !canEdit"
+            @click="saveCard('login')"
             >保存</el-button
           >
         </div>
@@ -188,8 +162,9 @@
       <el-form
         label-position="top"
         :model="settings.security"
-        :disabled="loading || saving.security || !ready.security || !canEdit"
+        :disabled="loading || saving.login || !ready.security || !canEdit"
       >
+        <SettingsSectionTitle>安全策略</SettingsSectionTitle>
         <DirtyFormItem
           :dirty="securityDirty.hasFieldChanges('enable_strong_password_check')"
           label="强密码检查"
@@ -228,33 +203,13 @@
           </el-col>
         </el-row>
       </el-form>
-    </UiCard>
-
-    <!-- Auth / JWT Config -->
-    <UiCard class="mb-6" shadow="never">
-      <template #header>
-        <div class="flex flex-wrap justify-between items-center gap-3">
-          <div
-            class="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-[var(--color-heading)]"
-          >
-            <el-icon><Key /></el-icon>
-            <span>令牌与认证 (JWT)</span>
-          </div>
-          <el-button
-            type="primary"
-            size="small"
-            @click="saveGroup('auth')"
-            :loading="saving.auth"
-            :disabled="loading || !ready.auth || !canEdit"
-            >保存</el-button
-          >
-        </div>
-      </template>
+      <el-divider />
       <el-form
         label-position="top"
         :model="settings.auth"
-        :disabled="loading || saving.auth || !ready.auth || !canEdit"
+        :disabled="loading || saving.login || !ready.auth || !canEdit"
       >
+        <SettingsSectionTitle>会话设置</SettingsSectionTitle>
         <DirtyFormItem
           :dirty="authDirty.hasFieldChanges('jwt_expire_days')"
           label="令牌有效期 (天)"
@@ -274,9 +229,10 @@ import PageContainer from '@/components/common/PageContainer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { ref, onMounted, reactive, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Refresh, Setting, Monitor, Lock, Key } from '@element-plus/icons-vue'
+import { Refresh, Setting, Monitor, Lock } from '@element-plus/icons-vue'
 import { getAdminSettingsGroup, saveAdminSettingsGroup } from '@/api/admin/settings'
 import PageHeader from '@/components/common/PageHeader.vue'
+import SettingsSectionTitle from './SettingsSectionTitle.vue'
 import UiCard from '@/components/ui/UiCard.vue'
 import DirtyFormItem from '@/components/common/DirtyFormItem.vue'
 import { useDirtySnapshot } from '@/composables/useDirtySnapshot'
@@ -313,11 +269,7 @@ const initialSettings = () => ({
 
 const settings = reactive(initialSettings())
 const ready = reactive({ site: false, security: false, auth: false })
-const saving = reactive({
-  site: false,
-  security: false,
-  auth: false,
-})
+const saving = reactive({ site: false, login: false })
 
 const regulatoryCollapse = ref<string[]>([])
 const loading = ref(false)
@@ -327,6 +279,12 @@ type SettingsGroup = 'site' | 'security' | 'auth'
 const siteDirty = useDirtySnapshot(computed(() => settings.site))
 const securityDirty = useDirtySnapshot(computed(() => settings.security))
 const authDirty = useDirtySnapshot(computed(() => settings.auth))
+const loginChanges = computed<SettingsGroup[]>(() => {
+  const groups: SettingsGroup[] = []
+  if (ready.security && securityDirty.hasChanges.value) groups.push('security')
+  if (ready.auth && authDirty.hasChanges.value) groups.push('auth')
+  return groups
+})
 const isSaving = computed(() => Object.values(saving).some(Boolean))
 const { confirmReload } = useUnsavedChangesGuard({
   context: actor.key,
@@ -373,19 +331,27 @@ async function loadAllSettings() {
   }
 }
 
-async function saveGroup(group: SettingsGroup) {
-  if (!canEdit.value || !ready[group] || loading.value || saving[group]) return
+async function saveCard(card: 'site' | 'login') {
+  if (!canEdit.value || loading.value || saving[card]) return
+  if (card === 'site' && !ready.site) return
+  const groups: SettingsGroup[] = card === 'site' ? ['site'] : loginChanges.value
+  if (!groups.length) return
   const current = actor.capture()
-  saving[group] = true
+  saving[card] = true
   try {
-    await saveAdminSettingsGroup(group, { ...settings[group] })
+    const results = await Promise.allSettled(
+      groups.map(async (group) => {
+        await saveAdminSettingsGroup(group, { ...settings[group] })
+        if (current()) captureGroup(group)
+      }),
+    )
     if (!current()) return
-    captureGroup(group)
-    ElMessage.success('设置已更新')
-  } catch {
-    if (current()) ElMessage.error('保存失败')
+    const failures = results.filter((result) => result.status === 'rejected').length
+    if (!failures) ElMessage.success('设置已更新')
+    else if (failures === groups.length) ElMessage.error('保存失败')
+    else ElMessage.warning('部分设置已保存，请重试未保存的修改')
   } finally {
-    if (current()) saving[group] = false
+    if (current()) saving[card] = false
   }
 }
 
@@ -394,7 +360,7 @@ watch(
   () => {
     Object.assign(settings, initialSettings())
     Object.assign(ready, { site: false, security: false, auth: false })
-    Object.assign(saving, { site: false, security: false, auth: false })
+    Object.assign(saving, { site: false, login: false })
     siteDirty.reset()
     securityDirty.reset()
     authDirty.reset()

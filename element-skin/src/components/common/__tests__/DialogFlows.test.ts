@@ -317,6 +317,38 @@ describe('email settings field hints and grouped save baselines', () => {
     expect(api.saveAdminSettingsGroup).not.toHaveBeenCalled()
   })
 
+  it('preserves hidden SMTP and list drafts while their modes change independently', async () => {
+    const mounted = await mount(() => h(AdminEmail))
+    const [smtp, policy] = mounted.host.querySelectorAll<HTMLElement>('.ui-card')
+    const host = emailField(smtp!, '服务器地址').querySelector<HTMLInputElement>('input')!
+    const verify = emailField(smtp!, '启用邮件验证').querySelector<HTMLElement>('.el-switch')!
+    const suffix = 'input[placeholder="例如 @qq.com"]'
+    await input(host, emailDraftChanges.smtp_host)
+    await input(policy!.querySelector<HTMLInputElement>(suffix)!, emailDraftChanges.policySuffix)
+    verify.click()
+    await settle()
+    expect(host.closest('[style*="display: none"]')).not.toBeNull()
+    expect(policy!.querySelector<HTMLInputElement>(suffix)!.value).toBe(
+      emailDraftChanges.policySuffix,
+    )
+    policy!.querySelector<HTMLInputElement>('input[value="disabled"]')!.click()
+    await settle()
+    expect(policy!.querySelector(suffix)).toBeNull()
+    verify.click()
+    await settle()
+    expect(host.closest('[style*="display: none"]')).toBeNull()
+    expect(host.value).toBe(emailDraftChanges.smtp_host)
+    expect(policy!.querySelector(suffix)).toBeNull()
+    policy!.querySelector<HTMLInputElement>('input[value="allowlist"]')!.click()
+    await settle()
+    expect(policy!.querySelector<HTMLInputElement>(suffix)!.value).toBe(
+      emailDraftChanges.policySuffix,
+    )
+    expect(policy!.textContent).toContain(adminEmailPolicy.allowlist[0])
+    expect(api.saveAdminSettingsGroup).not.toHaveBeenCalled()
+    expect(api.putAdminEmailSuffixPolicy).not.toHaveBeenCalled()
+  })
+
   it('keeps a saved suffix policy confirmed if reading it back fails, without replaying the write', async () => {
     const mounted = await mount(() => h(AdminEmail))
     const policy = mounted.host.querySelectorAll<HTMLElement>('.ui-card')[1]!
@@ -447,35 +479,49 @@ describe('email settings field hints and grouped save baselines', () => {
 
 describe('independent and sensitive form lifecycles', () => {
   it('retains failed fields and clears only a successfully saved settings group', async () => {
-    api.saveAdminSettingsGroup.mockImplementation(async (group: string) => {
-      if (group === 'site') throw new Error('site save failed')
-      return { data: {} }
-    })
+    api.saveAdminSettingsGroup
+      .mockRejectedValueOnce(new Error('site save failed'))
+      .mockRejectedValueOnce(new Error('security save failed'))
     const mounted = await mount(() => h(AdminSettings))
     const cards = mounted.host.querySelectorAll<HTMLElement>('.ui-card')
     const name = cards[0]!.querySelector<HTMLInputElement>('input[placeholder="皮肤站"]')!
-    const days = cards[2]!.querySelector<HTMLInputElement>('input')!
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.querySelectorAll('h3')).toHaveLength(0)
+    expect(cards[1]!.querySelectorAll('button.el-button--primary')).toHaveLength(1)
+    const [security, session] = cards[1]!.querySelectorAll<HTMLElement>('form')
+    const days = session!.querySelector<HTMLInputElement>('input')!
+    const strongPassword = security!.querySelector<HTMLElement>('.el-switch')!
+    strongPassword.click()
+    await settle()
     await input(name, 'unsaved site')
     await input(days, '14')
     days.dispatchEvent(new Event('change', { bubbles: true }))
     await settle()
     expect(cards[0]!.querySelectorAll('.field-change-hint')).toHaveLength(1)
-    expect(cards[2]!.querySelectorAll('.field-change-hint')).toHaveLength(1)
+    expect(session!.querySelectorAll('.field-change-hint')).toHaveLength(1)
     button(cards[0]!, '保存').click()
-    button(cards[2]!, '保存').click()
+    button(cards[1]!, '保存').click()
     await settle()
     expect(api.saveAdminSettingsGroup).toHaveBeenNthCalledWith(1, 'site', {
       ...siteSettingsGroups.site,
       site_name: 'unsaved site',
     })
-    expect(api.saveAdminSettingsGroup).toHaveBeenNthCalledWith(2, 'auth', {
+    expect(api.saveAdminSettingsGroup).toHaveBeenNthCalledWith(3, 'auth', {
       ...siteSettingsGroups.auth,
       jwt_expire_days: 14,
     })
     expect(name.value).toBe('unsaved site')
     expect(cards[0]!.querySelectorAll('.field-change-hint')).toHaveLength(1)
-    expect(cards[2]!.querySelectorAll('.field-change-hint')).toHaveLength(0)
-    expect(cards[2]!.querySelector('.el-card__header .el-tag')).toBeNull()
+    expect(session!.querySelectorAll('.field-change-hint')).toHaveLength(0)
+    expect(security!.querySelectorAll('.field-change-hint')).toHaveLength(1)
+    expect(api.saveAdminSettingsGroup).toHaveBeenCalledTimes(3)
+    button(cards[1]!, '保存').click()
+    await settle()
+    expect(api.saveAdminSettingsGroup).toHaveBeenNthCalledWith(4, 'security', {
+      ...siteSettingsGroups.security,
+      enable_strong_password_check: !siteSettingsGroups.security.enable_strong_password_check,
+    })
+    expect(security!.querySelectorAll('.field-change-hint')).toHaveLength(0)
     expect(cards[0]!.querySelector('.el-card__header .el-tag')).toBeNull()
     expect(cards[0]!.querySelector('.field-change-hint')?.textContent).toBe('未保存')
     await input(name, siteSettingsGroups.site.site_name)
