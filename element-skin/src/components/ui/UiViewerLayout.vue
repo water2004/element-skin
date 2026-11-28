@@ -41,14 +41,10 @@ html.dark .ui-viewer-stage {
   position: relative;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 768px) {
   .ui-viewer-layout {
     grid-template-columns: 1fr;
     min-height: auto;
-  }
-
-  .ui-viewer-stage {
-    min-height: 340px;
   }
 
   .ui-viewer-info {
@@ -56,6 +52,39 @@ html.dark .ui-viewer-stage {
     border-left: 0;
     border-top: 1px solid var(--color-border);
     padding: var(--space-content-padding);
+  }
+
+  .ui-viewer-stage {
+    height: min(28svh, 240px);
+    min-height: 0;
+  }
+
+  .ui-viewer-stage :deep(.skin-viewer-wrapper),
+  .ui-viewer-stage :deep(.cape-viewer-wrapper),
+  .ui-viewer-stage :deep(.skin-viewer-container),
+  .ui-viewer-stage :deep(.cape-viewer-container) {
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .ui-viewer-stage :deep(.skin-viewer-container) {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+
+  /* skinview3d sets inline canvas dimensions. Fit its original aspect ratio to the stage. */
+  .ui-viewer-stage :deep(canvas) {
+    width: auto !important;
+    height: auto !important;
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .ui-viewer-stage :deep(.el-empty) {
+    --el-empty-padding: 0;
+    --el-empty-image-width: min(14svh, 120px);
+    --el-empty-description-margin-top: 8px;
   }
 }
 </style>
