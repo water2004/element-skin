@@ -444,13 +444,7 @@ onUnmounted(() => {
   margin-left: 2px;
   border-radius: 999px;
   background: var(--el-color-danger);
-  box-shadow: 0 0 0 2px var(--color-header-background);
   flex-shrink: 0;
-}
-.is-home-layout .desktop-nav :deep(.notification-nav-dot),
-.is-home-layout .notification-nav-dot,
-.is-home-layout .notification-toggle.has-unread::after {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
 }
 
 .header-actions {
