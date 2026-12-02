@@ -36,9 +36,10 @@ export function createHeroScene(options: HeroSceneOptions = {}): HeroSceneContro
 
   let target: HTMLCanvasElement | null = null
   let renderer: THREE.WebGLRenderer | null = null
-  let dpr = sceneDpr()
-  let cssW = 1
-  let cssH = 1
+  let resizePending = true
+  let dpr = 0
+  let cssW = 0
+  let cssH = 0
 
   const quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   const compositeScene = new THREE.Scene()
@@ -219,15 +220,24 @@ export function createHeroScene(options: HeroSceneOptions = {}): HeroSceneContro
     prepared.set(item.id, entry)
   }
 
-  function resize() {
-    if (!target || !renderer) return
+  function requestResize() {
+    resizePending = true
+  }
+
+  function applyResize() {
+    if (!resizePending || !target || !renderer) return false
+    resizePending = false
     const rect = target.getBoundingClientRect()
-    cssW = Math.max(Math.ceil(rect.width), 1)
-    cssH = Math.max(Math.ceil(rect.height), 1)
-    dpr = sceneDpr()
-    renderer.setPixelRatio(dpr)
-    renderer.setSize(cssW, cssH, false)
-    compositeUniforms.viewportAspect.value = cssW / cssH
+    const width = Math.max(Math.ceil(rect.width), 1)
+    const height = Math.max(Math.ceil(rect.height), 1)
+    const ratio = sceneDpr()
+    if (width === cssW && height === cssH && ratio === dpr) return false
+    cssW = width
+    cssH = height
+    dpr = ratio
+    renderer.setDrawingBufferSize(width, height, ratio)
+    compositeUniforms.viewportAspect.value = width / height
+    return true
   }
 
   function renderPrepared(
@@ -348,7 +358,7 @@ export function createHeroScene(options: HeroSceneOptions = {}): HeroSceneContro
   function loop() {
     if (!running) return
     const now = performance.now()
-    if (now - lastFrameAt >= minFrameInterval) {
+    if (applyResize() || now - lastFrameAt >= minFrameInterval) {
       lastFrameAt = now
       render(now)
     }
@@ -357,13 +367,13 @@ export function createHeroScene(options: HeroSceneOptions = {}): HeroSceneContro
 
   function bindListeners() {
     if (listenersBound) return
-    window.addEventListener('resize', resize)
+    window.addEventListener('resize', requestResize)
     listenersBound = true
   }
 
   function unbindListeners() {
     if (!listenersBound) return
-    window.removeEventListener('resize', resize)
+    window.removeEventListener('resize', requestResize)
     listenersBound = false
   }
 
@@ -376,7 +386,8 @@ export function createHeroScene(options: HeroSceneOptions = {}): HeroSceneContro
       }
       if (canvas) {
         renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false })
-        resize()
+        dpr = 0
+        requestResize()
       }
     },
     setMedia(items) {
@@ -390,6 +401,7 @@ export function createHeroScene(options: HeroSceneOptions = {}): HeroSceneContro
     start() {
       if (running) return
       running = true
+      requestResize()
       bindListeners()
       itemStart = performance.now()
       lastFrameAt = 0
