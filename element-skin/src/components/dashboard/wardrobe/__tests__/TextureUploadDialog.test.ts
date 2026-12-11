@@ -143,13 +143,13 @@ describe('texture upload dialog preview stage', () => {
     mounted.unmount()
   })
 
-  it('defaults to public and uses Steve and Alex only for skins, retaining the choice across types', async () => {
+  it('defaults to private and retains the skin model across texture types', async () => {
     const form = reactive({ ...createDefaultUploadForm(), file: selectedFile().raw! })
     const mounted = mountDialog({ form })
     try {
       await flushUI()
       const dialog = document.body.querySelector<HTMLElement>('.ui-dialog--viewer')!
-      expect(dialog.querySelector<HTMLInputElement>('.el-switch__input')?.checked).toBe(true)
+      expect(dialog.querySelector<HTMLInputElement>('.el-switch__input')?.checked).toBe(false)
       expect(dialog.textContent).toContain('Steve')
       expect(dialog.textContent).toContain('Alex')
       expect(dialog.textContent).not.toContain('4px 手臂')
@@ -218,7 +218,7 @@ describe('texture upload dialog preview stage', () => {
       expect(form.file).toBe(file)
       form.model = 'slim'
       form.texture_type = 'cape'
-      form.is_public = false
+      dialog.querySelector<HTMLElement>('.el-switch')!.click()
       await flushUI()
       expect(headings()).toEqual(['选择文件', '纹理名称', '纹理类型', '公开状态'])
       dialog.querySelector<HTMLElement>('.el-upload-list__item .el-icon--close')!.click()
@@ -236,7 +236,7 @@ describe('texture upload dialog preview stage', () => {
         note: 'Keep this name',
         model: 'slim',
         texture_type: 'cape',
-        is_public: false,
+        is_public: true,
       })
       const secondFile = selectedFile('another.png').raw!
       Object.defineProperty(picker, 'files', { configurable: true, value: [secondFile] })
@@ -248,7 +248,7 @@ describe('texture upload dialog preview stage', () => {
           ?.textContent?.trim(),
       ).toBe('another.png')
       expect(form.note).toBe('Keep this name')
-      expect(form.is_public).toBe(false)
+      expect(form.is_public).toBe(true)
       expect(text(dialog, 'viewer-cape-url')).toBe('blob:another.png')
     } finally {
       mounted.unmount()

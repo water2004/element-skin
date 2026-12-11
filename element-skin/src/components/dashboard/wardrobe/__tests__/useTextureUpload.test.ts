@@ -94,23 +94,23 @@ function unload() {
 }
 
 describe('texture upload flow protection', () => {
-  it('starts publicly visible and protects only actual draft changes', async () => {
+  it('starts private and protects only actual draft changes', async () => {
     const { flow } = await mountFlow()
     expect(flow.form.value).toEqual(createDefaultUploadForm())
     expect(unload()).toBe(false)
-    flow.form.value.is_public = false
-    expect(unload()).toBe(true)
     flow.form.value.is_public = true
+    expect(unload()).toBe(true)
+    flow.form.value.is_public = false
     expect(unload()).toBe(false)
     flow.handleFileChange(selectedFile())
     flow.form.value.note = 'Keep this note'
-    flow.form.value.is_public = false
+    flow.form.value.is_public = true
     flow.handleFileRemove()
     expect(flow.previewUrl.value).toBeNull()
     expect(flow.form.value).toEqual({
       ...createDefaultUploadForm(),
       note: 'Keep this note',
-      is_public: false,
+      is_public: true,
     })
     expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:texture.png')
     expect(api.uploadTexture).not.toHaveBeenCalled()
@@ -167,18 +167,18 @@ describe('texture upload flow protection', () => {
     expect(revoke).not.toHaveBeenCalled()
     expect(ElMessage.warning).not.toHaveBeenCalled()
     expect(api.uploadTexture).toHaveBeenCalledTimes(1)
-    flow.form.value.is_public = false
-    expect((api.uploadTexture.mock.calls[0]![0] as FormData).get('is_public')).toBe('true')
+    flow.form.value.is_public = true
+    expect((api.uploadTexture.mock.calls[0]![0] as FormData).get('is_public')).toBe('false')
     pending.resolve()
     await request
   })
 
-  it('keeps private input and preview after known failure and retries with the same fields', async () => {
+  it('retains an explicit public choice on retry and resets to private on reopen', async () => {
     api.uploadTexture.mockRejectedValueOnce(rejectedUpload)
     const { flow, onUploaded } = await mountFlow()
     const file = selectedFile()
     flow.handleFileChange(file)
-    Object.assign(flow.form.value, { note: 'Private cape', texture_type: 'cape', is_public: false })
+    Object.assign(flow.form.value, { note: 'Shared cape', texture_type: 'cape', is_public: true })
     const draft = { ...flow.form.value }
     await flow.submit()
     expect(ElMessage.error).toHaveBeenLastCalledWith('上传失败: 提交的内容过大')
@@ -194,8 +194,8 @@ describe('texture upload flow protection', () => {
       expect(Object.fromEntries(payload.entries())).toEqual({
         file: file.raw,
         texture_type: 'cape',
-        note: 'Private cape',
-        is_public: 'false',
+        note: 'Shared cape',
+        is_public: 'true',
       })
     }
     expect(onUploaded).toHaveBeenCalledTimes(1)
@@ -244,12 +244,12 @@ describe('texture upload flow protection', () => {
     expect(flow.open.value).toBe(false)
     flow.open.value = true
     flow.handleFileChange(selectedFile('new.png'))
-    flow.form.value.is_public = false
+    flow.form.value.is_public = true
     reload.reject(new Error('Read failed'))
     await request
     expect(flow.open.value).toBe(true)
     expect(flow.form.value.file?.name).toBe('new.png')
-    expect(flow.form.value.is_public).toBe(false)
+    expect(flow.form.value.is_public).toBe(true)
     expect(flow.previewUrl.value).toBe('blob:new.png')
     expect(ElMessage.warning).not.toHaveBeenCalled()
     expect(ElMessage.error).not.toHaveBeenCalled()

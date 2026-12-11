@@ -676,7 +676,7 @@ describe('independent and sensitive form lifecycles', () => {
     expect(payload.get('texture_type')).toBe('skin')
     expect(payload.get('model')).toBe('default')
     expect(payload.get('note')).toBe('')
-    expect(payload.get('is_public')).toBe('true')
+    expect(payload.get('is_public')).toBe('false')
     expect(button(dialog(), '取消').disabled).toBe(true)
     expect([...dialog().querySelectorAll('input')].every((el) => el.disabled)).toBe(true)
     document.dispatchEvent(

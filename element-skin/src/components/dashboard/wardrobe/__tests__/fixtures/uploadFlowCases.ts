@@ -18,18 +18,18 @@ export const uploadRequests: Array<{
   expected: Record<string, string>
 }> = [
   {
-    name: 'public Steve skin by default',
+    name: 'private Steve skin by default',
     changes: {},
-    expected: { texture_type: 'skin', model: 'default', note: '', is_public: 'true' },
+    expected: { texture_type: 'skin', model: 'default', note: '', is_public: 'false' },
   },
   {
-    name: 'private Alex skin with a note',
-    changes: { model: 'slim', note: 'Personal skin', is_public: false },
-    expected: { texture_type: 'skin', model: 'slim', note: 'Personal skin', is_public: 'false' },
+    name: 'explicitly public Alex skin with a note',
+    changes: { model: 'slim', note: 'Shared skin', is_public: true },
+    expected: { texture_type: 'skin', model: 'slim', note: 'Shared skin', is_public: 'true' },
   },
   {
     name: 'private cape without a skin model',
-    changes: { texture_type: 'cape', model: 'slim', is_public: false },
+    changes: { texture_type: 'cape', model: 'slim' },
     expected: { texture_type: 'cape', note: '', is_public: 'false' },
   },
 ]

@@ -26,7 +26,7 @@ describe('createDefaultUploadForm', () => {
       texture_type: 'skin',
       model: 'default',
       note: '',
-      is_public: true,
+      is_public: false,
       file: null,
     })
   })
@@ -36,13 +36,13 @@ describe('createDefaultUploadForm', () => {
     const second = createDefaultUploadForm()
 
     first.note = 'changed'
-    first.is_public = false
+    first.is_public = true
 
     expect(second).toEqual({
       texture_type: 'skin',
       model: 'default',
       note: '',
-      is_public: true,
+      is_public: false,
       file: null,
     })
   })
